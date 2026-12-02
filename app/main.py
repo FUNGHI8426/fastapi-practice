@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app import models  # 確保 SQLAlchemy 載入所有資料表定義
 from app.config import settings
 from app.database import Base, engine, get_db
-from app.repositories import product_repo
+from app.repositories import product_repo, order_repo
 from app.schemas import (
     OrderCreate,
     OrderResponse,
