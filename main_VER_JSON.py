@@ -8,6 +8,8 @@ app = FastAPI()
 
 DATA_FILE = Path(__file__).parent/"inventory.json"
 
+ORDERS_FILE = Path(__file__).parent/"order.json"
+
 class ProductCreate(BaseModel):
     name:str
     price:int=Field(gt=0)
@@ -27,6 +29,25 @@ def load_inventory():
 def save_inventory(data):
     with open(DATA_FILE,"w",encoding="utf-8") as f:
         json.dump(data,f,ensure_ascii=False,indent=2)
+        
+def load_order():
+    try:
+        with open(ORDERS_FILE,"r",encoding="utf-8") as f:
+            return json.load(f)
+    except FileExistsError:
+        return[]
+
+def save_order(order):
+    with open(ORDERS_FILE, "w",encoding="utf-8")as f :
+        json.dump(order,f,ensure_ascii=False,indent = 2)
+        
+class ProductUpdate(BaseModel):
+    price:float = Field(gt=0)
+    stock:int = Field(ge=0)
+    
+class OrderCreat(BaseModel):
+    product_name:str
+    qty: int = Field(gt=0)
 # 3. 用 @app.get("/") 裝飾器綁定根目錄路由，定義函式回傳包含歡迎訊息的字典
 @app.get("/")
 def read_root():
@@ -132,3 +153,45 @@ def delete_product(product_name: str):
             save_inventory(items)
             return {"message": f"商品 {product_name} 已成功下架刪除"}
     raise HTTPException(status_code=404, detail="查無此商品無法刪除")
+
+
+@app.post("/orders", status_code=201)
+def create_order(order_req:OrderCreat):
+    items = load_inventory
+    for item in items:
+        if item["name"].lower() == order_req.product_name.lower():
+            if item["stock"] < order_req.qty:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"庫存不足，目前僅剩{item["stock"]}件"
+                )
+            item["stock"] -= order_req.qty
+            save_inventory(items)
+            
+            orders = load_order()
+            new_order = {
+                "order_id":len(orders)+1,
+                "product_name":item["name"],
+                "unit_price": item["price"],
+                "qyt":order_req.qty,
+                "total_price":item["price"]*order_req.qty,
+                "created_at":datetime.now().isodormat(timespec="seconds")
+            }
+            orders.append(new_order)
+            save_order(orders)
+            return{
+                "message":"下單成功",
+                "order":new_order,
+                "remaining_stock":item["stock"]
+            }
+    raise HTTPException(status_code=404,detail="查無此商品")
+
+@app.get("/orders")
+def get_orders(product_name: str = ""):
+    orders = load_order()
+    if not product_name:
+        return orders
+    return[
+        order for order in orders
+        if order["product_name"].lower() == product_name.lower()
+    ]

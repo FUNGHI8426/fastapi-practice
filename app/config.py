@@ -1,0 +1,19 @@
+from pathlib import Path
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# 指向 week2_fastapi/.env，確保任何位置啟動都能正確讀到環境變數
+ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
+
+
+class Settings(BaseSettings):
+    app_name: str = "python轉職商店"
+    database_url: str = "postgresql://postgres:postgres@localhost:5432/flash_sale_db"
+
+    model_config = SettingsConfigDict(
+        env_file=ENV_PATH,
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+
+settings = Settings()
