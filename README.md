@@ -1,35 +1,40 @@
-# FastAPI Inventory Management API (`fastapi-practice`)
+# FastAPI E-Commerce & Flash-Sale Backend API (`v1.0.0`)
 
-基於 Python 與 FastAPI 開發的簡易商品庫存管理 RESTful API 練習專案，支援 JSON 本地資料持久化、Pydantic 資料驗證、多條件篩選與庫存總覽統計。
+A production-structured RESTful backend API built with **FastAPI**, **SQLAlchemy 2.0**, **PostgreSQL**, **JWT Authentication**, and **pytest**, following a modular **Router–Service–Repository** three-tier architecture.
 
-## 技術棧
-- **語言**：Python 3
-- **框架**：FastAPI + Uvicorn
-- **資料驗證**：Pydantic (`BaseModel`, `Field`)
-- **資料儲存**：JSON (`inventory.json`)
+## Key Features
 
-## 快速啟動
+- **Three-Tier Architecture**: Strict separation of concerns across `routers/` (HTTP transport & validation), `services/` (business rules & ACID transaction boundaries), and `repositories/` (SQLAlchemy 2.0 ORM queries).
+- **Authentication & Security**: Password hashing via Argon2 (`pwdlib`) and stateless OAuth2 Bearer JWT access tokens (`PyJWT`).
+- **Concurrency & Inventory Integrity**: ACID transaction rollback protection preventing overselling during order creation.
+- **Automated Testing & Code Quality**: Isolated SQLite test database via FastAPI `dependency_overrides`, verified by 11 end-to-end `pytest` integration tests and linted/formatted with `Ruff`.
 
-```bash
-# 1. 啟動虛擬環境 (Windows PowerShell)
-.\venv\Scripts\Activate.ps1
+## Tech Stack
 
-# 2. 安裝相依套件
-pip install -r requirements.txt
+- **Framework**: Python 3.12+, FastAPI, Pydantic v2 (`pydantic-settings`)
+- **Database & ORM**: PostgreSQL, SQLAlchemy 2.0 (`Mapped` / `mapped_column`), `psycopg`
+- **Auth & Security**: `PyJWT`, `pwdlib[argon2]`
+- **Testing & Linting**: `pytest`, `httpx`, `ruff`
 
-# 3. 啟動開發伺服器
-uvicorn main:app --reload
-```
+## Project Structure
 
-啟動後前往 `http://127.0.0.1:8000/docs` 即可使用 Swagger UI 互動式測試所有 API。
-
-## 已完成 API 路由清單
-
-| 方法 | 路徑 | 功能說明 | 狀態碼 |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/` | 伺服器健康檢查與歡迎訊息 | `200` |
-| `GET` | `/products` | 取得全部商品，支援價格上限與庫存篩選 | `200` |
-| `GET` | `/products/summary` | 取得全店商品種類數、庫存總件數與總價值統計 | `200` |
-| `GET` | `/products/{product_name}` | 依商品名稱查詢單一商品明細（不分大小寫） | `200` / `404` |
-| `GET` | `/quote` | 計算指定商品與購買數量的報價總金額 | `200` / `400` / `404` |
-| `POST` | `/products` | 新增商品並寫入 `inventory.json`（含欄位與重複檢查） | `201` / `400` / `422` |
+```text
+week2_fastapi/
+├── app/
+│   ├── core/
+│   │   ├── deps.py          # OAuth2 & current user dependency injection
+│   │   └── security.py      # Argon2 password hashing & JWT token creation
+│   ├── repositories/        # Pure database CRUD operations
+│   ├── routers/             # API endpoints (auth, products, orders)
+│   ├── services/            # Business logic & transaction commit/rollback
+│   ├── config.py            # Environment configuration via pydantic-settings
+│   ├── database.py          # SQLAlchemy engine & session lifecycle
+│   ├── main.py              # FastAPI application entrypoint
+│   ├── models.py            # ORM database models (User, Product, Order)
+│   └── schemas.py           # Pydantic request/response schemas
+├── tests/
+│   ├── conftest.py          # Test database fixtures & dependency overrides
+│   └── test_api.py          # 11 integration tests covering auth, products & orders
+├── .env.example             # Environment variable template
+├── pyproject.toml           # Ruff linter & formatter configuration
+└── requirements.txt         # Locked Python dependencies

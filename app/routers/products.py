@@ -1,0 +1,43 @@
+from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
+
+from app import schemas
+from app.database import get_db
+from app.services import product_service
+
+router = APIRouter(prefix="/products", tags=["Products"])
+
+
+@router.get("/")
+def read_products(db: Session = Depends(get_db)):
+    return product_service.list_products(db)
+
+
+# 注意：/summary 必須放在 /{product_name} 上方，否則會被當成商品名稱查詢
+@router.get("/summary")
+def read_inventory_summary(db: Session = Depends(get_db)):
+    return product_service.get_inventory_summary(db)
+
+
+@router.get("/{product_name}")
+def read_product_by_name(product_name: str, db: Session = Depends(get_db)):
+    return product_service.get_product_detail(db, product_name)
+
+
+@router.post("/", status_code=201)
+def create_product(product_in: schemas.ProductCreate, db: Session = Depends(get_db)):
+    return product_service.create_new_product(db, product_in)
+
+
+@router.put("/{product_name}")
+def update_product(
+    product_name: str,
+    product_in: schemas.ProductUpdate,
+    db: Session = Depends(get_db),
+):
+    return product_service.update_existing_product(db, product_name, product_in)
+
+
+@router.delete("/{product_name}")
+def delete_product(product_name: str, db: Session = Depends(get_db)):
+    return product_service.delete_existing_product(db, product_name)

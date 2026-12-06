@@ -1,7 +1,7 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
 from app.models import Product
-from app.schemas import ProductCreate, ProductUpdate
 
 
 def get_products(
@@ -29,9 +29,15 @@ def create_product(db: Session, name: str, price: int, stock: int) -> Product:
     return item
 
 
-def update_product(
-    db: Session, item: Product, price: int, stock: int
-) -> Product:
+def get_all_products(db: Session) -> list[Product]:
+    return get_products(db)
+
+
+def get_product_by_name(db: Session, name: str) -> Product | None:
+    return get_by_name(db, name)
+
+
+def update_product(db: Session, item: Product, price: int, stock: int) -> Product:
     item.price = price
     item.stock = stock
     db.commit()
