@@ -25,6 +25,7 @@ class Product(Base):
     )
     price: Mapped[int] = mapped_column(Integer, nullable=False)
     stock: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    description: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
 
 class Order(Base):

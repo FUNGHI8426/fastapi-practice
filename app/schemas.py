@@ -7,11 +7,13 @@ class ProductCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     price: int = Field(gt=0)
     stock: int = Field(default=1, ge=0)
+    description: str | None = Field(default=None, max_length=255)
 
 
 class ProductUpdate(BaseModel):
     price: int = Field(gt=0)
     stock: int = Field(ge=0)
+    description: str | None = Field(default=None, max_length=255)
 
 
 class ProductResponse(BaseModel):
@@ -19,6 +21,7 @@ class ProductResponse(BaseModel):
     name: str
     price: int
     stock: int
+    description: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -28,7 +31,7 @@ class OrderCreate(BaseModel):
     qty: int = Field(gt=0)
 
 
-# 保留原拼字別名，防止舊程式引用時報錯
+# 保留原本別名，防止舊程式呼叫出錯
 OrderCreat = OrderCreate
 
 

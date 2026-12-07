@@ -21,8 +21,19 @@ def get_by_name(db: Session, name: str) -> Product | None:
     return db.scalars(select(Product).where(Product.name == name.lower())).first()
 
 
-def create_product(db: Session, name: str, price: int, stock: int) -> Product:
-    item = Product(name=name.lower(), price=price, stock=stock)
+def create_product(
+    db: Session,
+    name: str,
+    price: int,
+    stock: int,
+    description: str | None = None,
+) -> Product:
+    item = Product(
+        name=name.lower(),
+        price=price,
+        stock=stock,
+        description=description,
+    )
     db.add(item)
     db.commit()
     db.refresh(item)
@@ -37,9 +48,17 @@ def get_product_by_name(db: Session, name: str) -> Product | None:
     return get_by_name(db, name)
 
 
-def update_product(db: Session, item: Product, price: int, stock: int) -> Product:
+def update_product(
+    db: Session,
+    item: Product,
+    price: int,
+    stock: int,
+    description: str | None = None,
+) -> Product:
     item.price = price
     item.stock = stock
+    if description is not None:
+        item.description = description
     db.commit()
     db.refresh(item)
     return item

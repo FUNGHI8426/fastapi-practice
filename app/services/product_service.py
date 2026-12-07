@@ -18,7 +18,7 @@ def get_product_detail(db: Session, product_name: str):
     return product
 
 
-# 3. 新增商品（撞名就丟 400，由 Service 統一 commit）
+# 3. 新增商品（同名就丟 400）
 def create_new_product(db: Session, product_in: schemas.ProductCreate):
     existing = product_repo.get_product_by_name(db, product_in.name)
     if existing:
@@ -32,6 +32,7 @@ def create_new_product(db: Session, product_in: schemas.ProductCreate):
             name=product_in.name,
             price=product_in.price,
             stock=product_in.stock,
+            description=product_in.description,
         )
         db.commit()
         db.refresh(new_product)
@@ -41,7 +42,7 @@ def create_new_product(db: Session, product_in: schemas.ProductCreate):
         raise
 
 
-# 4. 更新商品價格或庫存（供 PUT /products/{product_name} 使用）
+# 4. 更新商品價格、庫存或描述（供 PUT /products/{product_name} 使用）
 def update_existing_product(
     db: Session, product_name: str, product_in: schemas.ProductUpdate
 ):
@@ -54,6 +55,8 @@ def update_existing_product(
             product.price = product_in.price
         if product_in.stock is not None:
             product.stock = product_in.stock
+        if product_in.description is not None:
+            product.description = product_in.description
         db.commit()
         db.refresh(product)
         return product
