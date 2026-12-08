@@ -1,3 +1,5 @@
+import math
+
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
@@ -5,9 +7,30 @@ from app import schemas
 from app.repositories import product_repo
 
 
-# 1. 取得所有商品清單
-def list_products(db: Session):
-    return product_repo.get_all_products(db)
+# 1. 取得商品分頁清單（支援價格與庫存篩選）
+def list_products(
+    db: Session,
+    page: int = 1,
+    size: int = 10,
+    max_price: int | None = None,
+    min_stock: int | None = None,
+) -> dict:
+    skip = (page - 1) * size
+    items, total = product_repo.get_products(
+        db,
+        max_price=max_price,
+        min_stock=min_stock,
+        skip=skip,
+        limit=size,
+    )
+    total_pages = math.ceil(total / size) if total > 0 else 1
+    return {
+        "total": total,
+        "page": page,
+        "size": size,
+        "total_pages": total_pages,
+        "items": items,
+    }
 
 
 # 2. 查詢單一商品（找不到就丟 404）
@@ -18,7 +41,7 @@ def get_product_detail(db: Session, product_name: str):
     return product
 
 
-# 3. 新增商品（同名就丟 400）
+# 3. 新增商品（重複就丟 400）
 def create_new_product(db: Session, product_in: schemas.ProductCreate):
     existing = product_repo.get_product_by_name(db, product_in.name)
     if existing:
@@ -42,7 +65,7 @@ def create_new_product(db: Session, product_in: schemas.ProductCreate):
         raise
 
 
-# 4. 更新商品價格、庫存或描述（供 PUT /products/{product_name} 使用）
+# 4. 更新商品價格、庫存與描述（供 PUT /products/{product_name} 使用）
 def update_existing_product(
     db: Session, product_name: str, product_in: schemas.ProductUpdate
 ):

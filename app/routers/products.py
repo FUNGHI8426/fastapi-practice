@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app import schemas
@@ -8,9 +8,21 @@ from app.services import product_service
 router = APIRouter(prefix="/products", tags=["Products"])
 
 
-@router.get("/")
-def read_products(db: Session = Depends(get_db)):
-    return product_service.list_products(db)
+@router.get("/", response_model=schemas.PaginatedProductResponse)
+def read_products(
+    page: int = Query(default=1, ge=1, description="頁碼（從 1 開始）"),
+    size: int = Query(default=10, ge=1, le=100, description="每頁筆數（1~100）"),
+    max_price: int | None = Query(default=None, ge=0, description="最高價格篩選"),
+    min_stock: int | None = Query(default=None, ge=0, description="最低庫存篩選"),
+    db: Session = Depends(get_db),
+):
+    return product_service.list_products(
+        db,
+        page=page,
+        size=size,
+        max_price=max_price,
+        min_stock=min_stock,
+    )
 
 
 # 注意：/summary 必須放在 /{product_name} 上方，否則會被當成商品名稱查詢

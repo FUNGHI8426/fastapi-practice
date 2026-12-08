@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import Product
@@ -8,13 +8,22 @@ def get_products(
     db: Session,
     max_price: int | None = None,
     min_stock: int | None = None,
-) -> list[Product]:
-    stmt = select(Product)
+    skip: int = 0,
+    limit: int = 10,
+) -> tuple[list[Product], int]:
+    base_query = select(Product)
     if max_price is not None:
-        stmt = stmt.where(Product.price <= max_price)
+        base_query = base_query.where(Product.price <= max_price)
     if min_stock is not None:
-        stmt = stmt.where(Product.stock >= min_stock)
-    return list(db.scalars(stmt.order_by(Product.id.asc())).all())
+        base_query = base_query.where(Product.stock >= min_stock)
+
+    total = db.scalar(select(func.count()).select_from(base_query.subquery())) or 0
+    items = list(
+        db.scalars(
+            base_query.order_by(Product.id.asc()).offset(skip).limit(limit)
+        ).all()
+    )
+    return items, total
 
 
 def get_by_name(db: Session, name: str) -> Product | None:
@@ -41,7 +50,7 @@ def create_product(
 
 
 def get_all_products(db: Session) -> list[Product]:
-    return get_products(db)
+    return list(db.scalars(select(Product).order_by(Product.id.asc())).all())
 
 
 def get_product_by_name(db: Session, name: str) -> Product | None:

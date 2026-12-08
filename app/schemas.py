@@ -26,12 +26,24 @@ class ProductResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+# 保留規格書命名別名，避免外部匯入名稱不一致
+ProductOut = ProductResponse
+
+
+class PaginatedProductResponse(BaseModel):
+    total: int
+    page: int
+    size: int
+    total_pages: int
+    items: list[ProductResponse]
+
+
 class OrderCreate(BaseModel):
     product_name: str = Field(min_length=1, max_length=100)
     qty: int = Field(gt=0)
 
 
-# 保留原本別名，防止舊程式呼叫出錯
+# 保留原本別名，防止舊程式呼叫報錯
 OrderCreat = OrderCreate
 
 
@@ -55,7 +67,8 @@ class UserCreate(BaseModel):
 class UserResponse(BaseModel):
     id: int
     username: str
-    model_config = {"from_attributes": True}
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class Token(BaseModel):

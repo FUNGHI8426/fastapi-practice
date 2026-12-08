@@ -13,7 +13,7 @@ def register_and_login(client, username: str, password: str = "secret123") -> di
 
 
 def test_register_success(client):
-    """(1) 註冊成功回傳 201，且回傳內容不包含密碼雜湊"""
+    """(1) 註冊成功回傳 201，且回傳內容不含密碼欄位"""
     res = client.post(
         "/auth/register",
         json={"username": "trader01", "password": "secret123"},
@@ -54,7 +54,7 @@ def test_me_unauthorized(client):
     assert res.status_code == 401
 
 
-# ==================== 商品測試（3 個） ====================
+# ==================== 商品與分頁測試（5 個） ====================
 
 
 def test_create_product_success(client):
@@ -89,11 +89,57 @@ def test_get_nonexistent_product(client):
     assert res.status_code == 404
 
 
+def test_product_pagination(client):
+    """(8) 驗證商品標準分頁（total / total_pages / items 切片順序）與 422 邊界阻擋"""
+    headers = register_and_login(client, "admin01")
+    for i in range(1, 6):
+        create_res = client.post(
+            "/products/",
+            json={"name": f"item_{i}", "price": i * 100, "stock": 10},
+            headers=headers,
+        )
+        assert create_res.status_code == 201
+
+    res = client.get("/products/?page=2&size=2")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["total"] == 5
+    assert data["page"] == 2
+    assert data["size"] == 2
+    assert data["total_pages"] == 3
+    assert len(data["items"]) == 2
+    assert [item["name"] for item in data["items"]] == ["item_3", "item_4"]
+
+    # 超出 size 上限 (le=100) 與非法頁碼 (ge=1) 應由 FastAPI 自動回傳 422
+    assert client.get("/products/?size=500").status_code == 422
+    assert client.get("/products/?page=0").status_code == 422
+
+
+def test_product_pagination_with_filter(client):
+    """(9) 驗證條件篩選時，total 與 total_pages 必須依據篩選後筆數計算"""
+    headers = register_and_login(client, "admin01")
+    for i in range(1, 6):
+        client.post(
+            "/products/",
+            json={"name": f"item_{i}", "price": i * 100, "stock": 10},
+            headers=headers,
+        )
+
+    # 價格 <= 300 共有 3 筆，每頁 2 筆 -> 共 2 頁，第 2 頁應只剩 item_3
+    res = client.get("/products/?max_price=300&page=2&size=2")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["total"] == 3
+    assert data["total_pages"] == 2
+    assert len(data["items"]) == 1
+    assert data["items"][0]["name"] == "item_3"
+
+
 # ==================== 訂單與資料隔離測試（4 個） ====================
 
 
 def test_create_order_unauthorized(client):
-    """(8) 未帶 Token 下單回傳 401"""
+    """(10) 未帶 Token 下單回傳 401"""
     res = client.post(
         "/orders",
         json={"product_name": "MacBook Pro", "qty": 1},
@@ -102,7 +148,7 @@ def test_create_order_unauthorized(client):
 
 
 def test_create_order_success_and_stock_deducted(client):
-    """(9) 登入帶 Token 下單成功回傳 201，且商品庫存確實扣減"""
+    """(11) 登入帶 Token 下單成功回傳 201，且商品庫存確實扣除"""
     headers = register_and_login(client, "buyer01")
     client.post(
         "/products/",
@@ -123,7 +169,7 @@ def test_create_order_success_and_stock_deducted(client):
 
 
 def test_create_order_exceed_stock(client):
-    """(10) 下單數量超過庫存回傳 400，且庫存維持不變"""
+    """(12) 下單數量超過庫存回傳 400，且庫存維持不變"""
     headers = register_and_login(client, "buyer01")
     client.post(
         "/products/",
@@ -144,7 +190,7 @@ def test_create_order_exceed_stock(client):
 
 
 def test_order_isolation_between_users(client):
-    """(11) 會員 A 下單後，會員 B 查詢個人訂單（GET /orders）看不到會員 A 的資料"""
+    """(13) 會員 A 下單後，會員 B 查詢個人訂單（GET /orders）看不到會員 A 的資料"""
     headers_a = register_and_login(client, "user_a")
     client.post(
         "/products/",
