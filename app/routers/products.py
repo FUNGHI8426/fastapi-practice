@@ -10,18 +10,30 @@ router = APIRouter(prefix="/products", tags=["Products"])
 
 @router.get("/", response_model=schemas.PaginatedProductResponse)
 def read_products(
+    search: str | None = Query(default=None, description="商品名稱關鍵字模糊搜尋"),
+    min_price: int | None = Query(default=None, ge=0, description="最低價格篩選"),
+    max_price: int | None = Query(default=None, ge=0, description="最高價格篩選"),
+    min_stock: int = Query(default=0, ge=0, description="最低庫存篩選"),
+    sort_by: schemas.ProductSortBy = Query(
+        default=schemas.ProductSortBy.id, description="排序欄位（id / price / stock）"
+    ),
+    order: schemas.SortOrder = Query(
+        default=schemas.SortOrder.asc, description="排序方向（asc / desc）"
+    ),
     page: int = Query(default=1, ge=1, description="頁碼（從 1 開始）"),
     size: int = Query(default=10, ge=1, le=100, description="每頁筆數（1~100）"),
-    max_price: int | None = Query(default=None, ge=0, description="最高價格篩選"),
-    min_stock: int | None = Query(default=None, ge=0, description="最低庫存篩選"),
     db: Session = Depends(get_db),
 ):
     return product_service.list_products(
         db,
         page=page,
         size=size,
+        search=search,
+        min_price=min_price,
         max_price=max_price,
         min_stock=min_stock,
+        sort_by=sort_by,
+        order=order,
     )
 
 

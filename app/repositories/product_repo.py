@@ -2,26 +2,43 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import Product
+from app.schemas import ProductSortBy, SortOrder
+
+SORT_COLUMN_MAP = {
+    ProductSortBy.id: Product.id,
+    ProductSortBy.price: Product.price,
+    ProductSortBy.stock: Product.stock,
+}
 
 
 def get_products(
     db: Session,
+    search: str | None = None,
+    min_price: int | None = None,
     max_price: int | None = None,
     min_stock: int | None = None,
+    sort_by: ProductSortBy = ProductSortBy.id,
+    order: SortOrder = SortOrder.asc,
     skip: int = 0,
     limit: int = 10,
 ) -> tuple[list[Product], int]:
     base_query = select(Product)
+    if search:
+        base_query = base_query.where(Product.name.ilike(f"%{search}%"))
+    if min_price is not None:
+        base_query = base_query.where(Product.price >= min_price)
     if max_price is not None:
         base_query = base_query.where(Product.price <= max_price)
     if min_stock is not None:
         base_query = base_query.where(Product.stock >= min_stock)
 
     total = db.scalar(select(func.count()).select_from(base_query.subquery())) or 0
+
+    sort_col = SORT_COLUMN_MAP[sort_by]
+    order_expr = sort_col.asc() if order == SortOrder.asc else sort_col.desc()
+
     items = list(
-        db.scalars(
-            base_query.order_by(Product.id.asc()).offset(skip).limit(limit)
-        ).all()
+        db.scalars(base_query.order_by(order_expr).offset(skip).limit(limit)).all()
     )
     return items, total
 

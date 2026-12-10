@@ -7,19 +7,27 @@ from app import schemas
 from app.repositories import product_repo
 
 
-# 1. 取得商品分頁清單（支援價格與庫存篩選）
+# 1. 取得商品分頁清單（支援關鍵字、價格/庫存篩選與安全排序）
 def list_products(
     db: Session,
     page: int = 1,
     size: int = 10,
+    search: str | None = None,
+    min_price: int | None = None,
     max_price: int | None = None,
     min_stock: int | None = None,
+    sort_by: schemas.ProductSortBy = schemas.ProductSortBy.id,
+    order: schemas.SortOrder = schemas.SortOrder.asc,
 ) -> dict:
     skip = (page - 1) * size
     items, total = product_repo.get_products(
         db,
+        search=search,
+        min_price=min_price,
         max_price=max_price,
         min_stock=min_stock,
+        sort_by=sort_by,
+        order=order,
         skip=skip,
         limit=size,
     )

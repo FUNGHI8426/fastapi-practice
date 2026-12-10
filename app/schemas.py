@@ -1,6 +1,18 @@
 from datetime import datetime
+from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class ProductSortBy(StrEnum):
+    id = "id"
+    price = "price"
+    stock = "stock"
+
+
+class SortOrder(StrEnum):
+    asc = "asc"
+    desc = "desc"
 
 
 class ProductCreate(BaseModel):
@@ -26,7 +38,7 @@ class ProductResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-# 保留規格書命名別名，避免外部匯入名稱不一致
+# 保留規格書舊名稱別名，避免外部匯入名稱不一致
 ProductOut = ProductResponse
 
 
@@ -43,7 +55,7 @@ class OrderCreate(BaseModel):
     qty: int = Field(gt=0)
 
 
-# 保留原本別名，防止舊程式呼叫報錯
+# 保留原本拼字，防止舊程式呼叫出錯
 OrderCreat = OrderCreate
 
 
