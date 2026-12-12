@@ -1,5 +1,5 @@
 from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models import Order
 
@@ -29,4 +29,28 @@ def get_orders_by_user(db: Session, user_id: int) -> list[Order]:
         .where(Order.user_id == user_id)
         .order_by(Order.id.desc())
     )
+    return list(db.scalars(stmt).all())
+
+
+def get_orders_by_cursor(
+    db: Session,
+    user_id: int,
+    cursor: int | None = None,
+    limit: int = 10,
+    min_amount: int | None = None,
+) -> list[Order]:
+    stmt = (
+        select(Order)
+        .options(selectinload(Order.product))
+        .where(Order.user_id == user_id)
+    )
+
+    if min_amount is not None:
+        stmt = stmt.where(Order.total_price >= min_amount)
+
+    if cursor is not None:
+        stmt = stmt.where(Order.id < cursor)
+
+    # 多撈 1 筆 (limit + 1)，讓 Service 層直接判斷是否還有下一頁
+    stmt = stmt.order_by(Order.id.desc()).limit(limit + 1)
     return list(db.scalars(stmt).all())

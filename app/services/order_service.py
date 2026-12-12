@@ -11,7 +11,6 @@ def place_order(
     qty: int,
     user_id: int,
 ) -> Order:
-    # 若你的 product_repo 裡函式名稱不同，請保留你原本已跑通的那一行查詢呼叫
     product = product_repo.get_by_name(db, product_name)
     if product is None:
         raise HTTPException(
@@ -47,3 +46,29 @@ def place_order(
 
 def get_my_orders(db: Session, user_id: int) -> list[Order]:
     return order_repo.get_orders_by_user(db, user_id)
+
+
+def get_my_orders_cursor(
+    db: Session,
+    user_id: int,
+    cursor: int | None = None,
+    limit: int = 10,
+    min_amount: int | None = None,
+) -> dict:
+    orders = order_repo.get_orders_by_cursor(
+        db=db,
+        user_id=user_id,
+        cursor=cursor,
+        limit=limit,
+        min_amount=min_amount,
+    )
+
+    has_more = len(orders) > limit
+    items = orders[:limit]
+    next_cursor = items[-1].id if (has_more and items) else None
+
+    return {
+        "items": items,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+    }

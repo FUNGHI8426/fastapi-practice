@@ -30,7 +30,6 @@ class Product(Base):
 
 class Order(Base):
     __tablename__ = "orders"
-    __table_args__ = (Index("ix_orders_user_product", "user_id", "product_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), nullable=False)
@@ -38,6 +37,15 @@ class Order(Base):
     total_price: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+    __table_args__ = (
+        Index("ix_orders_user_product", "user_id", "product_id"),
+        Index(
+            "ix_orders_member_created",
+            "created_at",
+            postgresql_where=(user_id.is_not(None)),
+        ),
+    )
 
     product: Mapped["Product"] = relationship("Product")
 

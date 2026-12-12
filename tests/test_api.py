@@ -259,7 +259,7 @@ def test_product_combined_filters_intersection(client):
     ]
 
 
-# ==================== 訂單與資料隔離測試（4 個） ====================
+# ==================== 訂單與資料隔離測試（5 個） ====================
 
 
 def test_create_order_unauthorized(client):
@@ -332,3 +332,57 @@ def test_order_isolation_between_users(client):
     orders_b = client.get("/orders", headers=headers_b)
     assert orders_b.status_code == 200
     assert orders_b.json() == []
+
+
+def test_orders_cursor_pagination_and_filter(client):
+    """(19) 驗證 /orders/me 的 Cursor 分頁、見底邊界、金額篩選與資料隔離"""
+    headers = register_and_login(client, "cursor_buyer")
+    prod_res = client.post(
+        "/products/",
+        json={"name": "CursorTestItem", "price": 100, "stock": 20},
+        headers=headers,
+    )
+    assert prod_res.status_code == 201
+
+    for qty in [1, 2, 5]:  # total_price 分別為 100, 200, 500
+        res = client.post(
+            "/orders",
+            json={"product_name": "CursorTestItem", "qty": qty},
+            headers=headers,
+        )
+        assert res.status_code == 201
+
+    # 第一頁：不帶 cursor，limit=2（應回傳最新 2 筆，has_more=True）
+    page1 = client.get("/orders/me?limit=2", headers=headers)
+    assert page1.status_code == 200
+    data1 = page1.json()
+    assert len(data1["items"]) == 2
+    assert data1["has_more"] is True
+    assert data1["next_cursor"] == data1["items"][-1]["id"]
+    assert data1["items"][0]["id"] > data1["items"][1]["id"]
+
+    # 第二頁（最後一頁）：帶入 next_cursor（應回傳剩餘 1 筆，不重複且見底）
+    cursor = data1["next_cursor"]
+    page2 = client.get(f"/orders/me?limit=2&cursor={cursor}", headers=headers)
+    assert page2.status_code == 200
+    data2 = page2.json()
+    assert len(data2["items"]) == 1
+    assert data2["items"][0]["id"] < cursor
+    assert data2["has_more"] is False
+    assert data2["next_cursor"] is None
+
+    # 金額篩選：min_amount=300（應只剩 500 元那筆）
+    filtered = client.get("/orders/me?min_amount=300", headers=headers)
+    assert filtered.status_code == 200
+    filtered_data = filtered.json()
+    assert len(filtered_data["items"]) == 1
+    assert filtered_data["items"][0]["total_price"] == 500
+    assert filtered_data["has_more"] is False
+    assert filtered_data["next_cursor"] is None
+
+    # 邊界參數驗證與跨帳號隔離
+    assert client.get("/orders/me?limit=51", headers=headers).status_code == 422
+    other_headers = register_and_login(client, "other_buyer")
+    other_res = client.get("/orders/me", headers=other_headers)
+    assert other_res.status_code == 200
+    assert other_res.json() == {"items": [], "next_cursor": None, "has_more": False}

@@ -38,7 +38,7 @@ class ProductResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-# 保留規格書舊名稱別名，避免外部匯入名稱不一致
+# 保留規格書舊名稱別名，避免測試或呼叫端名稱不一致
 ProductOut = ProductResponse
 
 
@@ -55,7 +55,7 @@ class OrderCreate(BaseModel):
     qty: int = Field(gt=0)
 
 
-# 保留原本拼字，防止舊程式呼叫出錯
+# 保留原本拼字，防止舊程式呼叫報錯
 OrderCreat = OrderCreate
 
 
@@ -69,6 +69,12 @@ class OrderResponse(BaseModel):
     user_id: int | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class CursorOrderResponse(BaseModel):
+    items: list[OrderResponse]
+    next_cursor: int | None
+    has_more: bool
 
 
 class UserCreate(BaseModel):
