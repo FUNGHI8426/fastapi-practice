@@ -43,6 +43,10 @@ def get_products(
     return items, total
 
 
+def get_by_id(db: Session, product_id: int) -> Product | None:
+    return db.scalars(select(Product).where(Product.id == product_id)).first()
+
+
 def get_by_name(db: Session, name: str) -> Product | None:
     return db.scalars(select(Product).where(Product.name == name.lower())).first()
 

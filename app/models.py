@@ -1,9 +1,15 @@
 from datetime import datetime
+from enum import StrEnum
 
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+
+
+class UserRole(StrEnum):
+    admin = "admin"
+    user = "user"
 
 
 class User(Base):
@@ -14,6 +20,12 @@ class User(Base):
         String(50), unique=True, index=True, nullable=False
     )
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default=UserRole.user,
+        server_default="user",
+    )
 
 
 class Product(Base):

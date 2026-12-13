@@ -1,5 +1,10 @@
+from sqlalchemy import select
+
+from app.models import User
+
+
 def register_and_login(client, username: str, password: str = "secret123") -> dict:
-    """輔助函式（不以 test_ 開頭）：註冊帳號並登入取得 Bearer Token 標頭"""
+    """輔助函式（不以 test_ 開頭）：註冊一般會員並登入取得 Bearer Token 標頭"""
     client.post("/auth/register", json={"username": username, "password": password})
     login_res = client.post(
         "/auth/login",
@@ -9,11 +14,34 @@ def register_and_login(client, username: str, password: str = "secret123") -> di
     return {"Authorization": f"Bearer {token}"}
 
 
-# ==================== 認證測試（4 個） ====================
+def register_admin_and_login(
+    client, db, username: str = "admin01", password: str = "secret123"
+) -> dict:
+    """輔助函式：註冊帳號後透過測試 DB Session 將角色設為 admin，再登入取得 Token"""
+    reg_res = client.post(
+        "/auth/register",
+        json={"username": username, "password": password},
+    )
+    assert reg_res.status_code == 201
+
+    user = db.scalars(select(User).where(User.username == username)).first()
+    assert user is not None
+    user.role = "admin"
+    db.commit()
+
+    login_res = client.post(
+        "/auth/login",
+        data={"username": username, "password": password},
+    )
+    token = login_res.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+# ==================== 認證測試（4 支） ====================
 
 
 def test_register_success(client):
-    """(1) 註冊成功回傳 201，且回傳內容不含密碼欄位"""
+    """(1) 註冊成功回傳 201，預設角色為 user 且回傳內容不含密碼欄位"""
     res = client.post(
         "/auth/register",
         json={"username": "trader01", "password": "secret123"},
@@ -21,6 +49,7 @@ def test_register_success(client):
     assert res.status_code == 201
     data = res.json()
     assert data["username"] == "trader01"
+    assert data["role"] == "user"
     assert "hashed_password" not in data
     assert "password" not in data
 
@@ -54,12 +83,12 @@ def test_me_unauthorized(client):
     assert res.status_code == 401
 
 
-# ==================== 商品、分頁、搜尋與排序測試（10 個） ====================
+# ==================== 商品、分頁、搜尋與排序測試（10 支） ====================
 
 
-def test_create_product_success(client):
-    """(5) 新增商品成功回傳 201（product_repo 會將名稱轉小寫儲存）"""
-    headers = register_and_login(client, "admin01")
+def test_create_product_success(client, db):
+    """(5) 管理員新增商品成功回傳 201（product_repo 會將名稱轉小寫儲存）"""
+    headers = register_admin_and_login(client, db, "admin01")
     res = client.post(
         "/products/",
         json={"name": "MacBook Pro", "price": 50000, "stock": 10},
@@ -72,9 +101,9 @@ def test_create_product_success(client):
     assert data["stock"] == 10
 
 
-def test_create_product_negative_price(client):
-    """(6) 新增負數價格被 Pydantic 擋下回傳 422"""
-    headers = register_and_login(client, "admin01")
+def test_create_product_negative_price(client, db):
+    """(6) 管理員新增負數價格被 Pydantic 攔下回傳 422"""
+    headers = register_admin_and_login(client, db, "admin01")
     res = client.post(
         "/products/",
         json={"name": "Invalid Item", "price": -100, "stock": 5},
@@ -89,9 +118,9 @@ def test_get_nonexistent_product(client):
     assert res.status_code == 404
 
 
-def test_product_pagination(client):
-    """(8) 驗證商品標準分頁（total / total_pages / items 與切片）與 422 邊界防護"""
-    headers = register_and_login(client, "admin01")
+def test_product_pagination(client, db):
+    """(8) 驗證商品標準分頁（total / total_pages / items 與切片）及 422 邊界防護"""
+    headers = register_admin_and_login(client, db, "admin01")
     for i in range(1, 6):
         create_res = client.post(
             "/products/",
@@ -110,14 +139,13 @@ def test_product_pagination(client):
     assert len(data["items"]) == 2
     assert [item["name"] for item in data["items"]] == ["item_3", "item_4"]
 
-    # 超出 size 上限 (le=100) 與非法頁碼 (ge=1) 皆由 FastAPI 自動回傳 422
     assert client.get("/products/?size=500").status_code == 422
     assert client.get("/products/?page=0").status_code == 422
 
 
-def test_product_pagination_page2_size5_boundary(client):
+def test_product_pagination_page2_size5_boundary(client, db):
     """(9) 驗證 page=2&size=5 分頁邊界：共 8 筆時第 2 頁回傳 3 筆"""
-    headers = register_and_login(client, "admin01")
+    headers = register_admin_and_login(client, db, "admin01")
     for i in range(1, 9):
         res = client.post(
             "/products/",
@@ -141,9 +169,9 @@ def test_product_pagination_page2_size5_boundary(client):
     ]
 
 
-def test_product_pagination_with_filter(client):
-    """(10) 驗證有條件篩選時，total 與 total_pages 必須依篩選後的總數計算"""
-    headers = register_and_login(client, "admin01")
+def test_product_pagination_with_filter(client, db):
+    """(10) 驗證帶條件篩選時，total 與 total_pages 必須依篩選後的總數計算"""
+    headers = register_admin_and_login(client, db, "admin01")
     for i in range(1, 6):
         client.post(
             "/products/",
@@ -151,7 +179,6 @@ def test_product_pagination_with_filter(client):
             headers=headers,
         )
 
-    # 價格 <= 300 共有 3 筆，每頁 2 筆 -> 共 2 頁，第 2 頁只有 item_3
     res = client.get("/products/?max_price=300&page=2&size=2")
     assert res.status_code == 200
     data = res.json()
@@ -161,9 +188,9 @@ def test_product_pagination_with_filter(client):
     assert data["items"][0]["name"] == "item_3"
 
 
-def test_product_search_and_sort(client):
-    """(11) 驗證不分大小寫搜尋（search）與白名單雙向排序（sort_by + order）"""
-    headers = register_and_login(client, "admin01")
+def test_product_search_and_sort(client, db):
+    """(11) 驗證不分大小寫模糊比對（search）與動態欄位排序（sort_by + order）"""
+    headers = register_admin_and_login(client, db, "admin01")
     sample_products = [
         {"name": "MacBook Pro", "price": 50000, "stock": 5},
         {"name": "iPad Pro", "price": 30000, "stock": 8},
@@ -174,7 +201,6 @@ def test_product_search_and_sort(client):
         res = client.post("/products/", json=prod, headers=headers)
         assert res.status_code == 201
 
-    # 搜尋含 pro 的商品並依價格由高到低排序（排除 iPhone 17）
     res_desc = client.get("/products/?search=pro&sort_by=price&order=desc")
     assert res_desc.status_code == 200
     data_desc = res_desc.json()
@@ -186,7 +212,6 @@ def test_product_search_and_sort(client):
     ]
     assert [item["price"] for item in data_desc["items"]] == [50000, 30000, 7000]
 
-    # 驗證 sort_by=price&order=asc 升冪排序
     res_price_asc = client.get("/products/?search=pro&sort_by=price&order=asc")
     assert res_price_asc.status_code == 200
     assert [item["price"] for item in res_price_asc.json()["items"]] == [
@@ -195,7 +220,6 @@ def test_product_search_and_sort(client):
         50000,
     ]
 
-    # 大寫關鍵字 search=PRO 仍可命中，並依庫存由小到大排序
     res_asc = client.get("/products/?search=PRO&sort_by=stock&order=asc")
     assert res_asc.status_code == 200
     assert [item["stock"] for item in res_asc.json()["items"]] == [5, 8, 20]
@@ -210,9 +234,9 @@ def test_product_invalid_sort_rejected(client):
     assert res_dir.status_code == 422
 
 
-def test_product_price_range_and_zero_min_price(client):
+def test_product_price_range_and_zero_min_price(client, db):
     """(13) 驗證 min_price=0 不會被當成 falsy 忽略，且價格區間過濾正常"""
-    headers = register_and_login(client, "admin01")
+    headers = register_admin_and_login(client, db, "admin01")
     for name, price in [("item_a", 100), ("item_b", 500), ("item_c", 1000)]:
         client.post(
             "/products/",
@@ -227,9 +251,9 @@ def test_product_price_range_and_zero_min_price(client):
     assert [item["name"] for item in data["items"]] == ["item_a", "item_b"]
 
 
-def test_product_combined_filters_intersection(client):
-    """(14) 同時帶 search、min_price 與 max_price，確認只回傳三條件交集資料"""
-    headers = register_and_login(client, "admin01")
+def test_product_combined_filters_intersection(client, db):
+    """(14) 同時帶 search、min_price 與 max_price，確認只回傳全條件交集資料"""
+    headers = register_admin_and_login(client, db, "admin01")
     catalog = [
         {"name": "Pro Cable", "price": 500, "stock": 10},
         {"name": "Pro Keyboard", "price": 3000, "stock": 10},
@@ -239,14 +263,12 @@ def test_product_combined_filters_intersection(client):
     for item in catalog:
         assert client.post("/products/", json=item, headers=headers).status_code == 201
 
-    # 交集條件：名稱含 pro 且 1000 <= price <= 5000 -> 只應命中 Pro Keyboard
     res = client.get("/products/?search=pro&min_price=1000&max_price=5000")
     assert res.status_code == 200
     data = res.json()
     assert data["total"] == 1
     assert data["items"][0]["name"] == "pro keyboard"
 
-    # 帶 min_price=0 搭配 search=pro 與 max_price=4000 -> 命中 Pro Cable 與 Pro Keyboard
     res_zero = client.get(
         "/products/?search=pro&min_price=0&max_price=4000&sort_by=price&order=asc"
     )
@@ -259,7 +281,7 @@ def test_product_combined_filters_intersection(client):
     ]
 
 
-# ==================== 訂單與資料隔離測試（5 個） ====================
+# ==================== 訂單與資料隔離測試（5 支） ====================
 
 
 def test_create_order_unauthorized(client):
@@ -271,19 +293,20 @@ def test_create_order_unauthorized(client):
     assert res.status_code == 401
 
 
-def test_create_order_success_and_stock_deducted(client):
-    """(16) 登入帶 Token 下單成功回傳 201，且商品庫存確實扣除"""
-    headers = register_and_login(client, "buyer01")
+def test_create_order_success_and_stock_deducted(client, db):
+    """(16) 登入帶 Token 下單成功回傳 201，且商品庫存確實扣減"""
+    admin_headers = register_admin_and_login(client, db, "admin01")
     client.post(
         "/products/",
         json={"name": "iPhone 17", "price": 30000, "stock": 10},
-        headers=headers,
+        headers=admin_headers,
     )
 
+    buyer_headers = register_and_login(client, "buyer01")
     order_res = client.post(
         "/orders",
         json={"product_name": "iPhone 17", "qty": 3},
-        headers=headers,
+        headers=buyer_headers,
     )
     assert order_res.status_code == 201
 
@@ -292,19 +315,20 @@ def test_create_order_success_and_stock_deducted(client):
     assert check_prod.json()["stock"] == 7
 
 
-def test_create_order_exceed_stock(client):
-    """(17) 下單數量超過庫存回傳 400，且庫存維持不變"""
-    headers = register_and_login(client, "buyer01")
+def test_create_order_exceed_stock(client, db):
+    """(17) 下單數量超過庫存回傳 400，且庫存絲毫不變"""
+    admin_headers = register_admin_and_login(client, db, "admin01")
     client.post(
         "/products/",
         json={"name": "AirPods", "price": 5000, "stock": 5},
-        headers=headers,
+        headers=admin_headers,
     )
 
+    buyer_headers = register_and_login(client, "buyer01")
     order_res = client.post(
         "/orders",
         json={"product_name": "AirPods", "qty": 99},
-        headers=headers,
+        headers=buyer_headers,
     )
     assert order_res.status_code == 400
 
@@ -313,14 +337,16 @@ def test_create_order_exceed_stock(client):
     assert check_prod.json()["stock"] == 5
 
 
-def test_order_isolation_between_users(client):
+def test_order_isolation_between_users(client, db):
     """(18) 會員 A 下單後，會員 B 查詢個人訂單（GET /orders）看不到會員 A 的資料"""
-    headers_a = register_and_login(client, "user_a")
+    admin_headers = register_admin_and_login(client, db, "admin01")
     client.post(
         "/products/",
         json={"name": "Switch 2", "price": 12000, "stock": 10},
-        headers=headers_a,
+        headers=admin_headers,
     )
+
+    headers_a = register_and_login(client, "user_a")
     order_a = client.post(
         "/orders",
         json={"product_name": "Switch 2", "qty": 2},
@@ -334,17 +360,18 @@ def test_order_isolation_between_users(client):
     assert orders_b.json() == []
 
 
-def test_orders_cursor_pagination_and_filter(client):
-    """(19) 驗證 /orders/me 的 Cursor 分頁、見底邊界、金額篩選與資料隔離"""
-    headers = register_and_login(client, "cursor_buyer")
+def test_orders_cursor_pagination_and_filter(client, db):
+    """(19) 驗證 /orders/me 的 Cursor 分頁、倒序排列、金額篩選與跨帳號隔離"""
+    admin_headers = register_admin_and_login(client, db, "admin01")
     prod_res = client.post(
         "/products/",
         json={"name": "CursorTestItem", "price": 100, "stock": 20},
-        headers=headers,
+        headers=admin_headers,
     )
     assert prod_res.status_code == 201
 
-    for qty in [1, 2, 5]:  # total_price 分別為 100, 200, 500
+    headers = register_and_login(client, "cursor_buyer")
+    for qty in [1, 2, 5]:
         res = client.post(
             "/orders",
             json={"product_name": "CursorTestItem", "qty": qty},
@@ -352,7 +379,6 @@ def test_orders_cursor_pagination_and_filter(client):
         )
         assert res.status_code == 201
 
-    # 第一頁：不帶 cursor，limit=2（應回傳最新 2 筆，has_more=True）
     page1 = client.get("/orders/me?limit=2", headers=headers)
     assert page1.status_code == 200
     data1 = page1.json()
@@ -361,7 +387,6 @@ def test_orders_cursor_pagination_and_filter(client):
     assert data1["next_cursor"] == data1["items"][-1]["id"]
     assert data1["items"][0]["id"] > data1["items"][1]["id"]
 
-    # 第二頁（最後一頁）：帶入 next_cursor（應回傳剩餘 1 筆，不重複且見底）
     cursor = data1["next_cursor"]
     page2 = client.get(f"/orders/me?limit=2&cursor={cursor}", headers=headers)
     assert page2.status_code == 200
@@ -371,7 +396,6 @@ def test_orders_cursor_pagination_and_filter(client):
     assert data2["has_more"] is False
     assert data2["next_cursor"] is None
 
-    # 金額篩選：min_amount=300（應只剩 500 元那筆）
     filtered = client.get("/orders/me?min_amount=300", headers=headers)
     assert filtered.status_code == 200
     filtered_data = filtered.json()
@@ -380,9 +404,168 @@ def test_orders_cursor_pagination_and_filter(client):
     assert filtered_data["has_more"] is False
     assert filtered_data["next_cursor"] is None
 
-    # 邊界參數驗證與跨帳號隔離
     assert client.get("/orders/me?limit=51", headers=headers).status_code == 422
     other_headers = register_and_login(client, "other_buyer")
     other_res = client.get("/orders/me", headers=other_headers)
     assert other_res.status_code == 200
     assert other_res.json() == {"items": [], "next_cursor": None, "has_more": False}
+
+
+# ==================== RBAC 角色權限隔離與防提權測試（5 支） ====================
+
+
+def test_admin_endpoints_require_authentication(client):
+    """(20) 未帶 Token 呼叫所有 Admin 專屬端點皆回傳 401 Unauthorized"""
+    assert (
+        client.post(
+            "/products/",
+            json={"name": "GPU", "price": 40000, "stock": 3},
+        ).status_code
+        == 401
+    )
+    assert client.patch("/products/1", json={"price": 38000}).status_code == 401
+    assert client.delete("/products/1").status_code == 401
+    assert client.get("/admin/orders").status_code == 401
+
+
+def test_regular_user_forbidden_on_admin_endpoints(client, db):
+    """(21) 一般會員（role='user'）呼叫所有 Admin 端點皆遭 403 Forbidden 攔截"""
+    admin_headers = register_admin_and_login(client, db, "admin01")
+    created = client.post(
+        "/products/",
+        json={"name": "RTX 5090", "price": 70000, "stock": 2},
+        headers=admin_headers,
+    )
+    assert created.status_code == 201
+    product_id = created.json()["id"]
+
+    user_headers = register_and_login(client, "normal_user")
+    assert (
+        client.post(
+            "/products/",
+            json={"name": "Unauthorized Item", "price": 1000, "stock": 1},
+            headers=user_headers,
+        ).status_code
+        == 403
+    )
+    assert (
+        client.patch(
+            f"/products/{product_id}",
+            json={"price": 1},
+            headers=user_headers,
+        ).status_code
+        == 403
+    )
+    assert (
+        client.delete(
+            f"/products/{product_id}",
+            headers=user_headers,
+        ).status_code
+        == 403
+    )
+    assert client.get("/admin/orders", headers=user_headers).status_code == 403
+
+
+def test_admin_can_create_patch_and_delete_product(client, db):
+    """(22) 管理員（role='admin'）可完整執行 POST / PATCH / DELETE 商品操作"""
+    admin_headers = register_admin_and_login(client, db, "admin01")
+
+    # 1. 新增商品 -> 201
+    create_res = client.post(
+        "/products/",
+        json={"name": "Mechanical Keyboard", "price": 3500, "stock": 15},
+        headers=admin_headers,
+    )
+    assert create_res.status_code == 201
+    product_id = create_res.json()["id"]
+
+    # 2. 部分更新商品 -> 200
+    patch_res = client.patch(
+        f"/products/{product_id}",
+        json={"price": 3200, "stock": 12},
+        headers=admin_headers,
+    )
+    assert patch_res.status_code == 200
+    patched_data = patch_res.json()
+    assert patched_data["price"] == 3200
+    assert patched_data["stock"] == 12
+    assert patched_data["name"] == "mechanical keyboard"
+
+    # 3. 刪除商品 -> 200，刪除後查詢應為 404
+    delete_res = client.delete(f"/products/{product_id}", headers=admin_headers)
+    assert delete_res.status_code == 200
+    assert client.get("/products/mechanical keyboard").status_code == 404
+
+
+def test_admin_orders_overview_returns_all_users_orders(client, db):
+    """(23) GET /admin/orders 僅管理員可存取並檢視跨會員全站訂單"""
+    admin_headers = register_admin_and_login(client, db, "admin01")
+    client.post(
+        "/products/",
+        json={"name": "Monitor", "price": 8000, "stock": 10},
+        headers=admin_headers,
+    )
+
+    user1_headers = register_and_login(client, "member_one")
+    user2_headers = register_and_login(client, "member_two")
+
+    assert (
+        client.post(
+            "/orders",
+            json={"product_name": "Monitor", "qty": 1},
+            headers=user1_headers,
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            "/orders",
+            json={"product_name": "Monitor", "qty": 2},
+            headers=user2_headers,
+        ).status_code
+        == 201
+    )
+
+    # 一般會員不可呼叫
+    assert client.get("/admin/orders", headers=user1_headers).status_code == 403
+
+    # 管理員可看全部 2 筆訂單
+    overview_res = client.get("/admin/orders", headers=admin_headers)
+    assert overview_res.status_code == 200
+    orders = overview_res.json()
+    assert len(orders) == 2
+    assert orders[0]["id"] > orders[1]["id"]
+    assert {o["qty"] for o in orders} == {1, 2}
+
+
+def test_register_privilege_escalation_prevented(client):
+    """(24) 前端註冊時即使偷塞 role='admin'，建立的帳號依然強制為 'user'"""
+    res = client.post(
+        "/auth/register",
+        json={
+            "username": "hacker01",
+            "password": "secret123",
+            "role": "admin",
+        },
+    )
+    assert res.status_code == 201
+    assert res.json()["role"] == "user"
+
+    login_res = client.post(
+        "/auth/login",
+        data={"username": "hacker01", "password": "secret123"},
+    )
+    token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    me_res = client.get("/auth/me", headers=headers)
+    assert me_res.status_code == 200
+    assert me_res.json()["role"] == "user"
+
+    # 嘗試打管理員端點仍會收到 403
+    forbidden_res = client.post(
+        "/products/",
+        json={"name": "Hacked Product", "price": 1, "stock": 1},
+        headers=headers,
+    )
+    assert forbidden_res.status_code == 403

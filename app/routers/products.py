@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app import schemas
+from app.core.deps import require_admin
 from app.database import get_db
 from app.services import product_service
 
@@ -10,7 +11,7 @@ router = APIRouter(prefix="/products", tags=["Products"])
 
 @router.get("/", response_model=schemas.PaginatedProductResponse)
 def read_products(
-    search: str | None = Query(default=None, description="商品名稱關鍵字模糊搜尋"),
+    search: str | None = Query(default=None, description="商品名稱關鍵字模糊比對"),
     min_price: int | None = Query(default=None, ge=0, description="最低價格篩選"),
     max_price: int | None = Query(default=None, ge=0, description="最高價格篩選"),
     min_stock: int = Query(default=0, ge=0, description="最低庫存篩選"),
@@ -48,12 +49,32 @@ def read_product_by_name(product_name: str, db: Session = Depends(get_db)):
     return product_service.get_product_detail(db, product_name)
 
 
-@router.post("/", status_code=201)
+@router.post(
+    "/",
+    status_code=201,
+    dependencies=[Depends(require_admin)],
+)
 def create_product(product_in: schemas.ProductCreate, db: Session = Depends(get_db)):
     return product_service.create_new_product(db, product_in)
 
 
-@router.put("/{product_name}")
+@router.patch(
+    "/{product_id}",
+    response_model=schemas.ProductResponse,
+    dependencies=[Depends(require_admin)],
+)
+def patch_product(
+    product_id: int,
+    product_in: schemas.ProductPatch,
+    db: Session = Depends(get_db),
+):
+    return product_service.patch_existing_product(db, product_id, product_in)
+
+
+@router.put(
+    "/{product_name}",
+    dependencies=[Depends(require_admin)],
+)
 def update_product(
     product_name: str,
     product_in: schemas.ProductUpdate,
@@ -62,6 +83,9 @@ def update_product(
     return product_service.update_existing_product(db, product_name, product_in)
 
 
-@router.delete("/{product_name}")
-def delete_product(product_name: str, db: Session = Depends(get_db)):
-    return product_service.delete_existing_product(db, product_name)
+@router.delete(
+    "/{product_identifier}",
+    dependencies=[Depends(require_admin)],
+)
+def delete_product(product_identifier: str, db: Session = Depends(get_db)):
+    return product_service.delete_existing_product(db, product_identifier)

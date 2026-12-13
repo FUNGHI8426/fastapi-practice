@@ -72,3 +72,7 @@ def get_my_orders_cursor(
         "next_cursor": next_cursor,
         "has_more": has_more,
     }
+
+
+def get_all_orders(db: Session) -> list[Order]:
+    return order_repo.get_all_orders(db)

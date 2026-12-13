@@ -28,6 +28,13 @@ class ProductUpdate(BaseModel):
     description: str | None = Field(default=None, max_length=255)
 
 
+class ProductPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    price: int | None = Field(default=None, gt=0)
+    stock: int | None = Field(default=None, ge=0)
+    description: str | None = Field(default=None, max_length=255)
+
+
 class ProductResponse(BaseModel):
     id: int
     name: str
@@ -38,7 +45,7 @@ class ProductResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-# 保留規格書舊名稱別名，避免測試或呼叫端名稱不一致
+# 保留規格書舊名稱別名，避免測試檔呼叫端點名稱不一致
 ProductOut = ProductResponse
 
 
@@ -55,7 +62,7 @@ class OrderCreate(BaseModel):
     qty: int = Field(gt=0)
 
 
-# 保留原本拼字，防止舊程式呼叫報錯
+# 保留原本拼法，防止舊程式呼叫出錯
 OrderCreat = OrderCreate
 
 
@@ -85,6 +92,7 @@ class UserCreate(BaseModel):
 class UserResponse(BaseModel):
     id: int
     username: str
+    role: str
 
     model_config = ConfigDict(from_attributes=True)
 

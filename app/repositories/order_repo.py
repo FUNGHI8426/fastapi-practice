@@ -51,6 +51,10 @@ def get_orders_by_cursor(
     if cursor is not None:
         stmt = stmt.where(Order.id < cursor)
 
-    # 多撈 1 筆 (limit + 1)，讓 Service 層直接判斷是否還有下一頁
     stmt = stmt.order_by(Order.id.desc()).limit(limit + 1)
+    return list(db.scalars(stmt).all())
+
+
+def get_all_orders(db: Session) -> list[Order]:
+    stmt = select(Order).options(selectinload(Order.product)).order_by(Order.id.desc())
     return list(db.scalars(stmt).all())
