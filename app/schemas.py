@@ -72,6 +72,7 @@ class OrderResponse(BaseModel):
     unit_price: int
     qty: int
     total_price: int
+    status: str
     created_at: datetime
     user_id: int | None = None
 

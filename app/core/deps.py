@@ -42,18 +42,20 @@ def get_current_user(
     return user
 
 
-def require_roles(*allowed_roles: UserRole):
-    def role_checker(
+class RoleChecker:
+    def __init__(self, allowed_roles: list[UserRole | str]) -> None:
+        self.allowed_roles = allowed_roles
+
+    def __call__(
+        self,
         current_user: Annotated[User, Depends(get_current_user)],
     ) -> User:
-        if current_user.role not in allowed_roles:
+        if current_user.role not in self.allowed_roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="權限不足，需要管理員權限",
+                detail="權限不足，無法執行此操作",
             )
         return current_user
 
-    return role_checker
 
-
-require_admin = require_roles(UserRole.admin)
+require_admin = RoleChecker([UserRole.admin])

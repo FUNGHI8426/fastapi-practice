@@ -1,7 +1,7 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.models import Order
+from app.models import Order, OrderStatus
 
 
 def create_order_draft(
@@ -15,11 +15,17 @@ def create_order_draft(
         product_id=product_id,
         qty=qty,
         total_price=total_price,
+        status=OrderStatus.pending,
         user_id=user_id,
     )
     db.add(new_order)
     db.flush()
     return new_order
+
+
+def get_order_by_id(db: Session, order_id: int) -> Order | None:
+    stmt = select(Order).options(joinedload(Order.product)).where(Order.id == order_id)
+    return db.scalars(stmt).first()
 
 
 def get_orders_by_user(db: Session, user_id: int) -> list[Order]:

@@ -309,6 +309,7 @@ def test_create_order_success_and_stock_deducted(client, db):
         headers=buyer_headers,
     )
     assert order_res.status_code == 201
+    assert order_res.json()["status"] == "pending"
 
     check_prod = client.get("/products/iPhone 17")
     assert check_prod.status_code == 200
@@ -569,3 +570,137 @@ def test_register_privilege_escalation_prevented(client):
         headers=headers,
     )
     assert forbidden_res.status_code == 403
+
+
+# ============ Day 39：BOLA / IDOR 越權防護與取消訂單測試（4 支） ============
+
+
+def test_get_order_detail_bola_protection(client, db):
+    """(25) 單筆訂單查詢：本人與 Admin 回 200，他人偷查回 403，不存在優先回 404"""
+    admin_headers = register_admin_and_login(client, db, "admin01")
+    client.post(
+        "/products/",
+        json={"name": "OLED TV", "price": 45000, "stock": 5},
+        headers=admin_headers,
+    )
+
+    headers_a = register_and_login(client, "owner_a")
+    headers_b = register_and_login(client, "attacker_b")
+
+    create_res = client.post(
+        "/orders",
+        json={"product_name": "OLED TV", "qty": 1},
+        headers=headers_a,
+    )
+    assert create_res.status_code == 201
+    order_id = create_res.json()["id"]
+
+    # 1. 訂單本人查詢 -> 200
+    owner_res = client.get(f"/orders/{order_id}", headers=headers_a)
+    assert owner_res.status_code == 200
+    assert owner_res.json()["id"] == order_id
+    assert owner_res.json()["product_name"] == "oled tv"
+
+    # 2. 其他一般會員越權查詢 -> 403
+    attacker_res = client.get(f"/orders/{order_id}", headers=headers_b)
+    assert attacker_res.status_code == 403
+
+    # 3. Admin 查詢任意會員訂單 -> 200
+    admin_res = client.get(f"/orders/{order_id}", headers=admin_headers)
+    assert admin_res.status_code == 200
+    assert admin_res.json()["id"] == order_id
+
+    # 4. 不存在的訂單 ID 優先回 404（先查存在，再查權限）
+    not_found_res = client.get("/orders/99999", headers=headers_b)
+    assert not_found_res.status_code == 404
+
+
+def test_cancel_order_by_owner_restores_stock(client, db):
+    """(26) 會員本人取消 pending 訂單成功，狀態變為 cancelled 且商品庫存精準回補"""
+    admin_headers = register_admin_and_login(client, db, "admin01")
+    client.post(
+        "/products/",
+        json={"name": "PS5 Pro", "price": 24000, "stock": 10},
+        headers=admin_headers,
+    )
+
+    headers_a = register_and_login(client, "buyer_a")
+    order_res = client.post(
+        "/orders",
+        json={"product_name": "PS5 Pro", "qty": 4},
+        headers=headers_a,
+    )
+    assert order_res.status_code == 201
+    order_id = order_res.json()["id"]
+    assert client.get("/products/PS5 Pro").json()["stock"] == 6
+
+    cancel_res = client.post(f"/orders/{order_id}/cancel", headers=headers_a)
+    assert cancel_res.status_code == 200
+    data = cancel_res.json()
+    assert data["status"] == "cancelled"
+
+    # 庫存應從 6 加回 4 -> 10
+    assert client.get("/products/PS5 Pro").json()["stock"] == 10
+
+
+def test_cancel_order_bola_and_admin_override(client, db):
+    """(27) 會員 B 越權取消回 403 且庫存不變，Admin 介入取消則回補庫存"""
+    admin_headers = register_admin_and_login(client, db, "admin01")
+    client.post(
+        "/products/",
+        json={"name": "Steam Deck", "price": 18000, "stock": 8},
+        headers=admin_headers,
+    )
+
+    headers_a = register_and_login(client, "user_a")
+    headers_b = register_and_login(client, "user_b")
+
+    order_res = client.post(
+        "/orders",
+        json={"product_name": "Steam Deck", "qty": 3},
+        headers=headers_a,
+    )
+    assert order_res.status_code == 201
+    order_id = order_res.json()["id"]
+    assert client.get("/products/Steam Deck").json()["stock"] == 5
+
+    # 會員 B 越權取消 -> 403，庫存維持 5
+    forbidden_res = client.post(f"/orders/{order_id}/cancel", headers=headers_b)
+    assert forbidden_res.status_code == 403
+    assert client.get("/products/Steam Deck").json()["stock"] == 5
+
+    # Admin 介入取消 -> 200，庫存回補為 8
+    admin_cancel_res = client.post(
+        f"/orders/{order_id}/cancel",
+        headers=admin_headers,
+    )
+    assert admin_cancel_res.status_code == 200
+    assert admin_cancel_res.json()["status"] == "cancelled"
+    assert client.get("/products/Steam Deck").json()["stock"] == 8
+
+
+def test_cancel_already_cancelled_order_rejected(client, db):
+    """(28) 已取消的訂單不可重複取消（回 400），防止庫存重複加回"""
+    admin_headers = register_admin_and_login(client, db, "admin01")
+    client.post(
+        "/products/",
+        json={"name": "Headset", "price": 3000, "stock": 10},
+        headers=admin_headers,
+    )
+
+    headers_a = register_and_login(client, "buyer_a")
+    order_res = client.post(
+        "/orders",
+        json={"product_name": "Headset", "qty": 2},
+        headers=headers_a,
+    )
+    order_id = order_res.json()["id"]
+
+    first_cancel = client.post(f"/orders/{order_id}/cancel", headers=headers_a)
+    assert first_cancel.status_code == 200
+    assert client.get("/products/Headset").json()["stock"] == 10
+
+    second_cancel = client.post(f"/orders/{order_id}/cancel", headers=headers_a)
+    assert second_cancel.status_code == 400
+    assert client.get("/products/Headset").json()["stock"] == 10
+    

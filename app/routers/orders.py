@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Path, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user
@@ -50,4 +50,30 @@ def list_my_orders_cursor(
         cursor=cursor,
         limit=limit,
         min_amount=min_amount,
+    )
+
+
+@router.get("/{order_id}", response_model=OrderResponse)
+def get_order(
+    order_id: Annotated[int, Path(ge=1, description="訂單編號")],
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return order_service.get_order_detail(
+        db=db,
+        order_id=order_id,
+        current_user=current_user,
+    )
+
+
+@router.post("/{order_id}/cancel", response_model=OrderResponse)
+def cancel_order(
+    order_id: Annotated[int, Path(ge=1, description="訂單編號")],
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return order_service.cancel_order(
+        db=db,
+        order_id=order_id,
+        current_user=current_user,
     )

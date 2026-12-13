@@ -1,15 +1,16 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.core.deps import require_admin
+from app.core.deps import RoleChecker
 from app.database import get_db
+from app.models import UserRole
 from app.schemas import OrderResponse
 from app.services import order_service
 
 router = APIRouter(
     prefix="/admin",
     tags=["Admin"],
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(RoleChecker([UserRole.admin]))],
 )
 
 
