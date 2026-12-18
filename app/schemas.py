@@ -100,4 +100,17 @@ class UserResponse(BaseModel):
 
 class Token(BaseModel):
     access_token: str
+    refresh_token: str
     token_type: str = "bearer"
+
+
+# 保留規格書名稱別名，維持與既有 router 匯入相容
+TokenResponse = Token
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str = Field(min_length=1)
+
+
+class MessageResponse(BaseModel):
+    message: str

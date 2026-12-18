@@ -5,7 +5,13 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_current_user
 from app.database import get_db
 from app.models import User
-from app.schemas import Token, UserCreate, UserResponse
+from app.schemas import (
+    MessageResponse,
+    RefreshRequest,
+    Token,
+    UserCreate,
+    UserResponse,
+)
 from app.services import auth_service
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -25,6 +31,28 @@ def login(
         db=db,
         username=form_data.username,
         password=form_data.password,
+    )
+
+
+@router.post("/refresh", response_model=Token)
+def refresh_token(
+    refresh_req: RefreshRequest,
+    db: Session = Depends(get_db),
+):
+    return auth_service.refresh_access_token(
+        db=db,
+        raw_refresh_token=refresh_req.refresh_token,
+    )
+
+
+@router.post("/logout", response_model=MessageResponse)
+def logout(
+    refresh_req: RefreshRequest,
+    db: Session = Depends(get_db),
+):
+    return auth_service.logout_user(
+        db=db,
+        raw_refresh_token=refresh_req.refresh_token,
     )
 
 

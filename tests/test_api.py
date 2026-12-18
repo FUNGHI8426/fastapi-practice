@@ -1,6 +1,9 @@
+import hashlib
+from datetime import UTC, datetime, timedelta
+
 from sqlalchemy import select
 
-from app.models import User
+from app.models import RefreshToken, User
 
 
 def register_and_login(client, username: str, password: str = "secret123") -> dict:
@@ -703,4 +706,214 @@ def test_cancel_already_cancelled_order_rejected(client, db):
     second_cancel = client.post(f"/orders/{order_id}/cancel", headers=headers_a)
     assert second_cancel.status_code == 400
     assert client.get("/products/Headset").json()["stock"] == 10
-    
+
+
+# ============ Day 40：雙令牌登入發卡與雜湊落庫測試（2 支） ============
+
+
+def test_login_issues_access_and_refresh_token(client, db):
+    """(29) 登入成功回傳雙令牌，DB 只存未撤銷的 SHA-256 雜湊"""
+    reg_res = client.post(
+        "/auth/register",
+        json={"username": "token_user", "password": "secret123"},
+    )
+    assert reg_res.status_code == 201
+
+    login_res = client.post(
+        "/auth/login",
+        data={"username": "token_user", "password": "secret123"},
+    )
+    assert login_res.status_code == 200
+    data = login_res.json()
+    assert data["token_type"] == "bearer"
+    assert isinstance(data["access_token"], str) and len(data["access_token"]) > 0
+    assert isinstance(data["refresh_token"], str) and len(data["refresh_token"]) > 0
+
+    user = db.scalars(select(User).where(User.username == "token_user")).first()
+    assert user is not None
+
+    stored_tokens = db.scalars(select(RefreshToken)).all()
+    assert len(stored_tokens) == 1
+
+    saved = stored_tokens[0]
+    assert saved.user_id == user.id
+    assert saved.is_revoked is False
+    assert saved.token_hash != data["refresh_token"]
+    expected_hash = hashlib.sha256(data["refresh_token"].encode("utf-8")).hexdigest()
+    assert saved.token_hash == expected_hash
+    assert len(saved.token_hash) == 64
+
+    # SQLite 讀回 DateTime(timezone=True) 會遺失 tzinfo；PostgreSQL 則保留 UTC aware
+    expires_at = saved.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    now_utc = datetime.now(UTC)
+    assert (
+        now_utc + timedelta(days=6)
+        < expires_at
+        <= now_utc + timedelta(days=7, minutes=1)
+    )
+
+
+def test_login_wrong_password_does_not_create_refresh_token(client, db):
+    """(30) 密碼錯誤登入失敗時，不可在 refresh_tokens 寫入任何紀錄"""
+    reg_res = client.post(
+        "/auth/register",
+        json={"username": "safe_user", "password": "secret123"},
+    )
+    assert reg_res.status_code == 201
+
+    login_res = client.post(
+        "/auth/login",
+        data={"username": "safe_user", "password": "wrong_password"},
+    )
+    assert login_res.status_code == 401
+    assert db.scalars(select(RefreshToken)).all() == []
+
+
+# ============ Day 41：Refresh Token 輪替、重放、過期與登出測試（5 支） ============
+
+
+def test_refresh_token_rotation_success(client, db):
+    """(31) 正常換發回傳新雙令牌、新 access_token 可用，舊卡作廢且新卡有效"""
+    client.post(
+        "/auth/register",
+        json={"username": "rotate_user", "password": "secret123"},
+    )
+    login_res = client.post(
+        "/auth/login",
+        data={"username": "rotate_user", "password": "secret123"},
+    )
+    assert login_res.status_code == 200
+    old_data = login_res.json()
+
+    refresh_res = client.post(
+        "/auth/refresh",
+        json={"refresh_token": old_data["refresh_token"]},
+    )
+    assert refresh_res.status_code == 200
+    new_data = refresh_res.json()
+    assert new_data["token_type"] == "bearer"
+    assert new_data["access_token"] != old_data["access_token"]
+    assert new_data["refresh_token"] != old_data["refresh_token"]
+
+    me_res = client.get(
+        "/auth/me",
+        headers={"Authorization": f"Bearer {new_data['access_token']}"},
+    )
+    assert me_res.status_code == 200
+    assert me_res.json()["username"] == "rotate_user"
+
+    db.expire_all()
+    old_hash = hashlib.sha256(old_data["refresh_token"].encode("utf-8")).hexdigest()
+    new_hash = hashlib.sha256(new_data["refresh_token"].encode("utf-8")).hexdigest()
+    old_record = db.scalars(
+        select(RefreshToken).where(RefreshToken.token_hash == old_hash)
+    ).first()
+    new_record = db.scalars(
+        select(RefreshToken).where(RefreshToken.token_hash == new_hash)
+    ).first()
+
+    assert old_record is not None and old_record.is_revoked is True
+    assert new_record is not None and new_record.is_revoked is False
+
+
+def test_refresh_token_replay_rejected(client):
+    """(32) 重放攻擊測試：拿已輪替過的舊 refresh_token 再換發必回 401"""
+    client.post(
+        "/auth/register",
+        json={"username": "replay_user", "password": "secret123"},
+    )
+    login_res = client.post(
+        "/auth/login",
+        data={"username": "replay_user", "password": "secret123"},
+    )
+    old_refresh = login_res.json()["refresh_token"]
+
+    first_refresh = client.post(
+        "/auth/refresh",
+        json={"refresh_token": old_refresh},
+    )
+    assert first_refresh.status_code == 200
+    new_refresh = first_refresh.json()["refresh_token"]
+
+    # 舊卡重放必須被擋
+    replay_res = client.post(
+        "/auth/refresh",
+        json={"refresh_token": old_refresh},
+    )
+    assert replay_res.status_code == 401
+
+    # 確認目前基本輪替規格下，新卡仍可正常換發
+    next_res = client.post(
+        "/auth/refresh",
+        json={"refresh_token": new_refresh},
+    )
+    assert next_res.status_code == 200
+
+
+def test_refresh_token_expired_rejected(client, db):
+    """(33) 過期測試：DB expires_at 改為過去時間後呼叫 /auth/refresh 必回 401"""
+    client.post(
+        "/auth/register",
+        json={"username": "expired_user", "password": "secret123"},
+    )
+    login_res = client.post(
+        "/auth/login",
+        data={"username": "expired_user", "password": "secret123"},
+    )
+    raw_refresh = login_res.json()["refresh_token"]
+    token_hash = hashlib.sha256(raw_refresh.encode("utf-8")).hexdigest()
+
+    record = db.scalars(
+        select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+    ).first()
+    assert record is not None
+    record.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    db.commit()
+
+    res = client.post("/auth/refresh", json={"refresh_token": raw_refresh})
+    assert res.status_code == 401
+
+
+def test_logout_revokes_refresh_token(client, db):
+    """(34) 登出測試：呼叫 /auth/logout 後舊卡標記撤銷，再換發必回 401"""
+    client.post(
+        "/auth/register",
+        json={"username": "logout_user", "password": "secret123"},
+    )
+    login_res = client.post(
+        "/auth/login",
+        data={"username": "logout_user", "password": "secret123"},
+    )
+    raw_refresh = login_res.json()["refresh_token"]
+
+    logout_res = client.post("/auth/logout", json={"refresh_token": raw_refresh})
+    assert logout_res.status_code == 200
+    assert logout_res.json() == {"message": "Logged out successfully"}
+
+    db.expire_all()
+    token_hash = hashlib.sha256(raw_refresh.encode("utf-8")).hexdigest()
+    record = db.scalars(
+        select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+    ).first()
+    assert record is not None and record.is_revoked is True
+
+    refresh_res = client.post("/auth/refresh", json={"refresh_token": raw_refresh})
+    assert refresh_res.status_code == 401
+
+
+def test_refresh_unknown_and_logout_idempotent(client):
+    """(35) 不存在的 Token 換發回 401，登出則平滑冪等回傳 200"""
+    refresh_res = client.post(
+        "/auth/refresh",
+        json={"refresh_token": "totally_invalid_token"},
+    )
+    assert refresh_res.status_code == 401
+
+    logout_res = client.post(
+        "/auth/logout",
+        json={"refresh_token": "totally_invalid_token"},
+    )
+    assert logout_res.status_code == 200
+    assert logout_res.json() == {"message": "Logged out successfully"}
