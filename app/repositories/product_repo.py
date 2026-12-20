@@ -51,6 +51,29 @@ def get_by_name(db: Session, name: str) -> Product | None:
     return db.scalars(select(Product).where(Product.name == name.lower())).first()
 
 
+def get_by_id_for_update(db: Session, product_id: int) -> Product | None:
+    stmt = select(Product).where(Product.id == product_id).with_for_update()
+    return db.execute(stmt).scalar_one_or_none()
+
+
+def get_by_name_for_update(db: Session, name: str) -> Product | None:
+    stmt = select(Product).where(Product.name == name.lower()).with_for_update()
+    return db.execute(stmt).scalar_one_or_none()
+
+
+def get_by_ids_for_update(db: Session, product_ids: list[int]) -> list[Product]:
+    if not product_ids:
+        return []
+    sorted_ids = sorted(set(product_ids))
+    stmt = (
+        select(Product)
+        .where(Product.id.in_(sorted_ids))
+        .order_by(Product.id.asc())
+        .with_for_update()
+    )
+    return list(db.execute(stmt).scalars().all())
+
+
 def create_product(
     db: Session,
     name: str,

@@ -32,19 +32,19 @@ def place_order(
     qty: int,
     user_id: int,
 ) -> Order:
-    product = product_repo.get_by_name(db, product_name)
-    if product is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"找不到商品：{product_name}",
-        )
-    if product.stock < qty:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"庫存不足，目前僅剩 {product.stock} 件",
-        )
-
     try:
+        product = product_repo.get_by_name_for_update(db, product_name)
+        if product is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"找不到商品：{product_name}",
+            )
+        if product.stock < qty:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"庫存不足，目前僅剩 {product.stock} 件",
+            )
+
         product.stock -= qty
         total_price = product.price * qty
 
