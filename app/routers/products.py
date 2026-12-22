@@ -1,8 +1,10 @@
-from fastapi import APIRouter, Depends, Query
+import redis
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from app import schemas
-from app.core.deps import require_admin
+from app.core.deps import product_detail_rate_limiter, require_admin
+from app.core.redis import get_redis
 from app.database import get_db
 from app.services import product_service
 
@@ -38,15 +40,33 @@ def read_products(
     )
 
 
-# 注意：/summary 必須放在 /{product_name} 上方，否則會被當成商品名稱查詢
+# 注意：/summary 必須放在 /{product_identifier} 上方，否則會被當成商品識別碼查詢
 @router.get("/summary")
 def read_inventory_summary(db: Session = Depends(get_db)):
     return product_service.get_inventory_summary(db)
 
 
-@router.get("/{product_name}")
-def read_product_by_name(product_name: str, db: Session = Depends(get_db)):
-    return product_service.get_product_detail(db, product_name)
+@router.get(
+    "/{product_identifier}",
+    response_model=schemas.ProductResponse,
+    dependencies=[Depends(product_detail_rate_limiter)],
+)
+def read_product(
+    product_identifier: str,
+    response: Response,
+    db: Session = Depends(get_db),
+    redis_client: redis.Redis = Depends(get_redis),
+):
+    if product_identifier.isdigit():
+        product, cache_status = product_service.get_product_by_id(
+            db,
+            redis_client,
+            int(product_identifier),
+        )
+        response.headers["X-Cache"] = cache_status
+        return product
+
+    return product_service.get_product_detail(db, product_identifier)
 
 
 @router.post(
@@ -67,8 +87,11 @@ def patch_product(
     product_id: int,
     product_in: schemas.ProductPatch,
     db: Session = Depends(get_db),
+    redis_client: redis.Redis = Depends(get_redis),
 ):
-    return product_service.patch_existing_product(db, product_id, product_in)
+    return product_service.patch_existing_product(
+        db, redis_client, product_id, product_in
+    )
 
 
 @router.put(
@@ -79,13 +102,22 @@ def update_product(
     product_name: str,
     product_in: schemas.ProductUpdate,
     db: Session = Depends(get_db),
+    redis_client: redis.Redis = Depends(get_redis),
 ):
-    return product_service.update_existing_product(db, product_name, product_in)
+    return product_service.update_existing_product(
+        db, redis_client, product_name, product_in
+    )
 
 
 @router.delete(
     "/{product_identifier}",
     dependencies=[Depends(require_admin)],
 )
-def delete_product(product_identifier: str, db: Session = Depends(get_db)):
-    return product_service.delete_existing_product(db, product_identifier)
+def delete_product(
+    product_identifier: str,
+    db: Session = Depends(get_db),
+    redis_client: redis.Redis = Depends(get_redis),
+):
+    return product_service.delete_existing_product(
+        db, redis_client, product_identifier
+    )

@@ -1,9 +1,11 @@
 from typing import Annotated
 
+import redis
 from fastapi import APIRouter, Depends, Path, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user
+from app.core.redis import get_redis
 from app.database import get_db
 from app.models import User
 from app.schemas import CursorOrderResponse, OrderCreate, OrderResponse
@@ -17,9 +19,11 @@ def create_order(
     order_in: OrderCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    redis_client: redis.Redis = Depends(get_redis),
 ):
     return order_service.place_order(
         db=db,
+        redis_client=redis_client,
         product_name=order_in.product_name,
         qty=order_in.qty,
         user_id=current_user.id,
@@ -71,9 +75,11 @@ def cancel_order(
     order_id: Annotated[int, Path(ge=1, description="訂單編號")],
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    redis_client: redis.Redis = Depends(get_redis),
 ):
     return order_service.cancel_order(
         db=db,
+        redis_client=redis_client,
         order_id=order_id,
         current_user=current_user,
     )

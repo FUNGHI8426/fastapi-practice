@@ -1,6 +1,8 @@
+import redis
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.core.cache import safe_delete
 from app.models import Order, OrderStatus, User, UserRole
 from app.repositories import order_repo, product_repo
 
@@ -28,6 +30,7 @@ def _get_authorized_order(
 
 def place_order(
     db: Session,
+    redis_client: redis.Redis,
     product_name: str,
     qty: int,
     user_id: int,
@@ -45,12 +48,13 @@ def place_order(
                 detail=f"庫存不足，目前僅剩 {product.stock} 件",
             )
 
+        product_id = product.id
         product.stock -= qty
         total_price = product.price * qty
 
         new_order = order_repo.create_order_draft(
             db=db,
-            product_id=product.id,
+            product_id=product_id,
             qty=qty,
             total_price=total_price,
             user_id=user_id,
@@ -58,11 +62,13 @@ def place_order(
 
         db.commit()
         db.refresh(new_order)
-        return new_order
-
     except Exception:
         db.rollback()
         raise
+
+    # DB commit 成功後再刪快取，避免詳情頁顯示舊庫存
+    safe_delete(redis_client, f"product:{product_id}")
+    return new_order
 
 
 def get_order_detail(
@@ -75,6 +81,7 @@ def get_order_detail(
 
 def cancel_order(
     db: Session,
+    redis_client: redis.Redis,
     order_id: int,
     current_user: User,
 ) -> Order:
@@ -86,6 +93,8 @@ def cancel_order(
             detail=f"目前訂單狀態為 {order.status}，無法取消",
         )
 
+    product_id = order.product.id if order.product is not None else None
+
     try:
         order.status = OrderStatus.cancelled
         if order.product is not None:
@@ -93,11 +102,14 @@ def cancel_order(
 
         db.commit()
         db.refresh(order)
-        return order
-
     except Exception:
         db.rollback()
         raise
+
+    # DB commit 成功後再刪快取，讓回補後的庫存生效
+    if product_id is not None:
+        safe_delete(redis_client, f"product:{product_id}")
+    return order
 
 
 def get_my_orders(db: Session, user_id: int) -> list[Order]:

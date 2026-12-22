@@ -1,8 +1,12 @@
+import math
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from app.core.redis import get_redis
 from app.database import Base, get_db
 from app.main import app
 
@@ -21,7 +25,81 @@ TestingSessionLocal = sessionmaker(
 )
 
 
-# 2. 依賴覆寫函式：把路由裡的 get_db 全部導向 test.db
+# 記憶體版 FakeRedis，讓 pytest 在沒啟動 Redis 容器時也能獨立執行
+class FakeRedis:
+    def __init__(self) -> None:
+        self.store: dict[str, str] = {}
+        # 保留原始 TTL 秒數，相容既有的快取測試斷言
+        self.ttls: dict[str, int | None] = {}
+        self.expires_at: dict[str, float] = {}
+
+    def _purge_if_expired(self, key: str) -> None:
+        deadline = self.expires_at.get(key)
+        if deadline is not None and time.monotonic() >= deadline:
+            self.store.pop(key, None)
+            self.ttls.pop(key, None)
+            self.expires_at.pop(key, None)
+
+    def get(self, key: str) -> str | None:
+        self._purge_if_expired(key)
+        return self.store.get(key)
+
+    def set(self, key: str, value: str, ex: int | None = None) -> bool:
+        self.store[key] = value
+        self.ttls[key] = ex
+        if ex is not None:
+            self.expires_at[key] = time.monotonic() + ex
+        else:
+            self.expires_at.pop(key, None)
+        return True
+
+    def delete(self, key: str) -> int:
+        self._purge_if_expired(key)
+        existed = key in self.store
+        self.store.pop(key, None)
+        self.ttls.pop(key, None)
+        self.expires_at.pop(key, None)
+        return 1 if existed else 0
+
+    def incr(self, key: str, amount: int = 1) -> int:
+        self._purge_if_expired(key)
+        current = self.store.get(key)
+        if current is None:
+            new_value = amount
+            self.ttls[key] = None
+        else:
+            new_value = int(current) + amount
+        self.store[key] = str(new_value)
+        return new_value
+
+    def expire(self, key: str, time_seconds: int) -> bool:
+        self._purge_if_expired(key)
+        if key not in self.store:
+            return False
+        self.ttls[key] = time_seconds
+        self.expires_at[key] = time.monotonic() + time_seconds
+        return True
+
+    def ttl(self, key: str) -> int:
+        self._purge_if_expired(key)
+        if key not in self.store:
+            return -2
+        deadline = self.expires_at.get(key)
+        if deadline is None:
+            return -1
+        remaining = deadline - time.monotonic()
+        return max(math.ceil(remaining), 1)
+
+    def clear(self) -> None:
+        self.store.clear()
+        self.ttls.clear()
+        self.expires_at.clear()
+
+
+fake_redis = FakeRedis()
+
+
+# 2. 依賴覆寫函式：把 get_db 導向 test.db，把 get_redis 導向 FakeRedis
 def override_get_db():
     db = TestingSessionLocal()
     try:
@@ -30,11 +108,17 @@ def override_get_db():
         db.close()
 
 
-# 3. 自動建表與清表夾具：每個測試函式執行前後都重建乾淨資料表
+def override_get_redis() -> FakeRedis:
+    return fake_redis
+
+
+# 3. 自動建表、清表與清空假快取：確保每個測試函式彼此隔離
 @pytest.fixture(autouse=True)
 def setup_test_db():
     Base.metadata.create_all(bind=test_engine)
+    fake_redis.clear()
     yield
+    fake_redis.clear()
     Base.metadata.drop_all(bind=test_engine)
 
 
@@ -52,5 +136,6 @@ def db():
 @pytest.fixture
 def client():
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_redis] = override_get_redis
     yield TestClient(app)
     app.dependency_overrides.clear()

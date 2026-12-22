@@ -1,9 +1,13 @@
+import json
 import math
 
+import redis
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app import schemas
+from app.config import settings
+from app.core.cache import safe_delete, safe_get, safe_set
 from app.repositories import product_repo
 
 
@@ -47,6 +51,35 @@ def get_product_detail(db: Session, product_name: str):
     return product
 
 
+def get_product_by_id(
+    db: Session,
+    redis_client: redis.Redis,
+    product_id: int,
+) -> tuple[schemas.ProductResponse, str]:
+    cache_key = f"product:{product_id}"
+
+    # 1. 先查 Redis（若 Redis 斷線，safe_get 會回傳 None 並自動降級查 DB）
+    cached_raw = safe_get(redis_client, cache_key)
+    if cached_raw is not None:
+        product_data = json.loads(cached_raw)
+        return schemas.ProductResponse.model_validate(product_data), "HIT"
+
+    # 2. Cache Miss 才查 PostgreSQL；查無資料回 404 且不寫快取
+    product = product_repo.get_by_id(db, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail=f"找不到商品 ID：{product_id}")
+
+    # 3. 轉成 Pydantic Schema 後序列化寫入 Redis 並帶入 TTL
+    product_schema = schemas.ProductResponse.model_validate(product)
+    safe_set(
+        redis_client,
+        cache_key,
+        product_schema.model_dump_json(),
+        ttl=settings.REDIS_CACHE_TTL_SECONDS,
+    )
+    return product_schema, "MISS"
+
+
 def create_new_product(db: Session, product_in: schemas.ProductCreate):
     existing = product_repo.get_product_by_name(db, product_in.name)
     if existing:
@@ -68,7 +101,10 @@ def create_new_product(db: Session, product_in: schemas.ProductCreate):
 
 
 def update_existing_product(
-    db: Session, product_name: str, product_in: schemas.ProductUpdate
+    db: Session,
+    redis_client: redis.Redis,
+    product_name: str,
+    product_in: schemas.ProductUpdate,
 ):
     product = product_repo.get_product_by_name(db, product_name)
     if not product:
@@ -83,14 +119,20 @@ def update_existing_product(
             product.description = product_in.description
         db.commit()
         db.refresh(product)
-        return product
     except Exception:
         db.rollback()
         raise
 
+    # DB commit 成功後再刪快取
+    safe_delete(redis_client, f"product:{product.id}")
+    return product
+
 
 def patch_existing_product(
-    db: Session, product_id: int, product_in: schemas.ProductPatch
+    db: Session,
+    redis_client: redis.Redis,
+    product_id: int,
+    product_in: schemas.ProductPatch,
 ):
     product = product_repo.get_by_id(db, product_id)
     if not product:
@@ -114,13 +156,20 @@ def patch_existing_product(
 
         db.commit()
         db.refresh(product)
-        return product
     except Exception:
         db.rollback()
         raise
 
+    # DB commit 成功後再刪快取
+    safe_delete(redis_client, f"product:{product.id}")
+    return product
 
-def delete_existing_product(db: Session, product_identifier: str):
+
+def delete_existing_product(
+    db: Session,
+    redis_client: redis.Redis,
+    product_identifier: str,
+):
     product = (
         product_repo.get_by_id(db, int(product_identifier))
         if product_identifier.isdigit()
@@ -129,12 +178,18 @@ def delete_existing_product(db: Session, product_identifier: str):
     if not product:
         raise HTTPException(status_code=404, detail=f"找不到商品：{product_identifier}")
 
+    product_id = product.id
+    product_name = product.name
+
     try:
         product_repo.delete_product(db, product)
-        return {"message": f"商品 '{product.name}' 已刪除"}
     except Exception:
         db.rollback()
         raise
+
+    # DB 刪除成功後再刪快取
+    safe_delete(redis_client, f"product:{product_id}")
+    return {"message": f"商品 '{product_name}' 已刪除"}
 
 
 def get_inventory_summary(db: Session):
