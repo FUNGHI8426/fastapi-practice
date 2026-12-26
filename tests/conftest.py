@@ -25,7 +25,36 @@ TestingSessionLocal = sessionmaker(
 )
 
 
-# 記憶體版 FakeRedis，讓 pytest 在沒啟動 Redis 容器時也能獨立執行
+class FakePipeline:
+    """模擬 redis-py 的 pipeline() context manager，支援排隊指令與一次 execute()。"""
+
+    def __init__(self, fake_redis: "FakeRedis") -> None:
+        self.fake_redis = fake_redis
+        self._commands: list[tuple[str, tuple]] = []
+
+    def __enter__(self) -> "FakePipeline":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self._commands.clear()
+
+    def incr(self, key: str, amount: int = 1) -> "FakePipeline":
+        self._commands.append(("incr", (key, amount)))
+        return self
+
+    def ttl(self, key: str) -> "FakePipeline":
+        self._commands.append(("ttl", (key,)))
+        return self
+
+    def execute(self) -> list:
+        results = []
+        for cmd, args in self._commands:
+            results.append(getattr(self.fake_redis, cmd)(*args))
+        self._commands.clear()
+        return results
+
+
+# 記憶體版 FakeRedis，讓 pytest 在沒有啟動 Redis 容器時也能獨立執行
 class FakeRedis:
     def __init__(self) -> None:
         self.store: dict[str, str] = {}
@@ -90,6 +119,12 @@ class FakeRedis:
         remaining = deadline - time.monotonic()
         return max(math.ceil(remaining), 1)
 
+    def pipeline(self) -> FakePipeline:
+        return FakePipeline(self)
+
+    def ping(self) -> bool:
+        return True
+
     def clear(self) -> None:
         self.store.clear()
         self.ttls.clear()
@@ -112,7 +147,7 @@ def override_get_redis() -> FakeRedis:
     return fake_redis
 
 
-# 3. 自動建表、清表與清空假快取：確保每個測試函式彼此隔離
+# 3. 自動建表、清表與清空假快取，確保每個測試函式彼此隔離
 @pytest.fixture(autouse=True)
 def setup_test_db():
     Base.metadata.create_all(bind=test_engine)
@@ -122,7 +157,7 @@ def setup_test_db():
     Base.metadata.drop_all(bind=test_engine)
 
 
-# 4. 測試資料庫 Session 夾具：供測試程式直接寫入或提權測試帳號（例如設定 role="admin"）
+# 4. 測試資料庫 Session 夾具：供測試程式直接寫入或授權測試帳號（例如設定 role="admin"）
 @pytest.fixture
 def db():
     session = TestingSessionLocal()

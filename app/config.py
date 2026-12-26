@@ -17,6 +17,7 @@ class Settings(BaseSettings):
 
     REDIS_URL: str = "redis://localhost:6379/0"
     REDIS_CACHE_TTL_SECONDS: int = 60
+    REDIS_NULL_CACHE_TTL_SECONDS: int = 30
     REDIS_RATE_LIMIT_REQUESTS: int = 10
     REDIS_RATE_LIMIT_WINDOW_SECONDS: int = 60
 

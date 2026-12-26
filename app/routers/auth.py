@@ -3,6 +3,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user
+from app.core.rate_limit import login_rate_limiter
 from app.database import get_db
 from app.models import User
 from app.schemas import (
@@ -22,7 +23,11 @@ def register(user_req: UserCreate, db: Session = Depends(get_db)):
     return auth_service.register_user(db, user_req)
 
 
-@router.post("/login", response_model=Token)
+@router.post(
+    "/login",
+    response_model=Token,
+    dependencies=[Depends(login_rate_limiter)],
+)
 def login(
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db),

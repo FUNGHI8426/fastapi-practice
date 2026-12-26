@@ -35,16 +35,15 @@ def check_rate_limit(
     - Redis 異常時採 Fail-Open 放行，回傳 (True, 0)
     """
     try:
-        count = redis_client.incr(key)
-        if count == 1:
+        with redis_client.pipeline() as pipe:
+            pipe.incr(key)
+            pipe.ttl(key)
+            count, ttl = pipe.execute()
+
+        # 防呆：第一次計數或 key 漏設過期時間（TTL 回傳 -1），補設一次避免永久鎖死
+        if count == 1 or ttl == -1:
             redis_client.expire(key, window_seconds)
             ttl = window_seconds
-        else:
-            ttl = redis_client.ttl(key)
-            # 防呆：若 key 存在但漏設過期時間（TTL 回傳 -1），補設一次避免永久鎖死
-            if ttl == -1:
-                redis_client.expire(key, window_seconds)
-                ttl = window_seconds
 
         if count > max_requests:
             return False, max(ttl, 1)

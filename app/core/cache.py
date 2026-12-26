@@ -5,6 +5,8 @@ from redis.exceptions import RedisError
 
 logger = logging.getLogger(__name__)
 
+NULL_SENTINEL = "__NULL__"
+
 
 def safe_get(redis_client: redis.Redis, key: str) -> str | None:
     try:

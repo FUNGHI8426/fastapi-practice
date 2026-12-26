@@ -3,7 +3,11 @@ from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from app import schemas
-from app.core.deps import product_detail_rate_limiter, require_admin
+from app.core.deps import require_admin
+from app.core.rate_limit import (
+    product_detail_rate_limiter,
+    products_list_rate_limiter,
+)
 from app.core.redis import get_redis
 from app.database import get_db
 from app.services import product_service
@@ -11,7 +15,11 @@ from app.services import product_service
 router = APIRouter(prefix="/products", tags=["Products"])
 
 
-@router.get("/", response_model=schemas.PaginatedProductResponse)
+@router.get(
+    "/",
+    response_model=schemas.PaginatedProductResponse,
+    dependencies=[Depends(products_list_rate_limiter)],
+)
 def read_products(
     search: str | None = Query(default=None, description="商品名稱關鍵字模糊比對"),
     min_price: int | None = Query(default=None, ge=0, description="最低價格篩選"),
@@ -74,8 +82,12 @@ def read_product(
     status_code=201,
     dependencies=[Depends(require_admin)],
 )
-def create_product(product_in: schemas.ProductCreate, db: Session = Depends(get_db)):
-    return product_service.create_new_product(db, product_in)
+def create_product(
+    product_in: schemas.ProductCreate,
+    db: Session = Depends(get_db),
+    redis_client: redis.Redis = Depends(get_redis),
+):
+    return product_service.create_new_product(db, redis_client, product_in)
 
 
 @router.patch(
@@ -118,6 +130,4 @@ def delete_product(
     db: Session = Depends(get_db),
     redis_client: redis.Redis = Depends(get_redis),
 ):
-    return product_service.delete_existing_product(
-        db, redis_client, product_identifier
-    )
+    return product_service.delete_existing_product(db, redis_client, product_identifier)

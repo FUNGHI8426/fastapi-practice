@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Path, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user
+from app.core.rate_limit import orders_rate_limiter
 from app.core.redis import get_redis
 from app.database import get_db
 from app.models import User
@@ -14,7 +15,12 @@ from app.services import order_service
 router = APIRouter(prefix="/orders", tags=["Orders"])
 
 
-@router.post("", response_model=OrderResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=OrderResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(orders_rate_limiter)],
+)
 def create_order(
     order_in: OrderCreate,
     db: Session = Depends(get_db),

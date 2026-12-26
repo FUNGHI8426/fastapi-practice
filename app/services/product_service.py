@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app import schemas
 from app.config import settings
-from app.core.cache import safe_delete, safe_get, safe_set
+from app.core.cache import NULL_SENTINEL, safe_delete, safe_get, safe_set
 from app.repositories import product_repo
 
 
@@ -58,16 +58,32 @@ def get_product_by_id(
 ) -> tuple[schemas.ProductResponse, str]:
     cache_key = f"product:{product_id}"
 
-    # 1. 先查 Redis（若 Redis 斷線，safe_get 會回傳 None 並自動降級查 DB）
+    # 1. 先查 Redis（Redis 斷線或 key 不存在時，safe_get 回傳 None）
     cached_raw = safe_get(redis_client, cache_key)
+    if cached_raw == NULL_SENTINEL:
+        raise HTTPException(
+            status_code=404,
+            detail=f"找不到商品 ID：{product_id}",
+            headers={"X-Cache": "HIT-NULL"},
+        )
     if cached_raw is not None:
         product_data = json.loads(cached_raw)
         return schemas.ProductResponse.model_validate(product_data), "HIT"
 
-    # 2. Cache Miss 才查 PostgreSQL；查無資料回 404 且不寫快取
+    # 2. Cache Miss 才查 PostgreSQL；查無資料先寫短 TTL 空標記再回 404
     product = product_repo.get_by_id(db, product_id)
     if not product:
-        raise HTTPException(status_code=404, detail=f"找不到商品 ID：{product_id}")
+        safe_set(
+            redis_client,
+            cache_key,
+            NULL_SENTINEL,
+            ttl=settings.REDIS_NULL_CACHE_TTL_SECONDS,
+        )
+        raise HTTPException(
+            status_code=404,
+            detail=f"找不到商品 ID：{product_id}",
+            headers={"X-Cache": "MISS"},
+        )
 
     # 3. 轉成 Pydantic Schema 後序列化寫入 Redis 並帶入 TTL
     product_schema = schemas.ProductResponse.model_validate(product)
@@ -80,7 +96,11 @@ def get_product_by_id(
     return product_schema, "MISS"
 
 
-def create_new_product(db: Session, product_in: schemas.ProductCreate):
+def create_new_product(
+    db: Session,
+    redis_client: redis.Redis,
+    product_in: schemas.ProductCreate,
+):
     existing = product_repo.get_product_by_name(db, product_in.name)
     if existing:
         raise HTTPException(
@@ -88,7 +108,7 @@ def create_new_product(db: Session, product_in: schemas.ProductCreate):
         )
 
     try:
-        return product_repo.create_product(
+        product = product_repo.create_product(
             db,
             name=product_in.name,
             price=product_in.price,
@@ -98,6 +118,10 @@ def create_new_product(db: Session, product_in: schemas.ProductCreate):
     except Exception:
         db.rollback()
         raise
+
+    # DB commit 成功後清除可能殘留的 __NULL__ 空標記
+    safe_delete(redis_client, f"product:{product.id}")
+    return product
 
 
 def update_existing_product(
